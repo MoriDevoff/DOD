@@ -35,6 +35,7 @@
         }
 
         .table-section {
+            min-width: 0;
             flex: 1;
             background: rgba(255, 255, 255, 0.09);
             border: 1px solid rgba(255, 255, 255, 0.2);
@@ -62,7 +63,7 @@
         .records-table-scroll {
             max-height: 380px;
             overflow-y: auto;
-            overflow-x: hidden;
+            overflow-x: auto;
             border-radius: 10px;
         }
 
@@ -166,8 +167,9 @@
             <h1>Рекорды</h1>
 
             <div class="tables-row">
+                {% for title, entries in [('СФУ', sfu_records), ('Красноярск', kras_records)] %}
                 <div class="table-section">
-                    <h2>СФУ</h2>
+                    <h2>{{ title }}</h2>
                     <div class="records-table-scroll">
                         <table>
                             <thead>
@@ -175,10 +177,11 @@
                                     <th>#</th>
                                     <th>Имя</th>
                                     <th>Очки</th>
+                                    <th>Дата</th>
                                 </tr>
                             </thead>
                             <tbody>
-                            {% for record in sfu_records %}
+                            {% for record in entries %}
                                 <tr>
                                     <td class="cell-rank">{{ loop.index }}</td>
                                     <td class="cell-name">
@@ -188,45 +191,17 @@
                                         {% if loop.index == 3 %}<span class="medal">🥉</span>{% endif %}
                                     </td>
                                     <td class="cell-score">{{ record.score }}</td>
+                                    <td>{{ record.saved_at.strftime('%d.%m.%Y') if record.saved_at else 'Архив' }}</td>
                                 </tr>
                             {% else %}
-                                <tr class="empty-row"><td colspan="3">Пока нет рекордов</td></tr>
+                                <tr class="empty-row"><td colspan="4">Пока нет рекордов</td></tr>
                             {% endfor %}
                             </tbody>
                         </table>
                     </div>
                 </div>
 
-                <div class="table-section">
-                    <h2>Красноярск</h2>
-                    <div class="records-table-scroll">
-                        <table>
-                            <thead>
-                                <tr>
-                                    <th>#</th>
-                                    <th>Имя</th>
-                                    <th>Очки</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                            {% for record in kras_records %}
-                                <tr>
-                                    <td class="cell-rank">{{ loop.index }}</td>
-                                    <td class="cell-name">
-                                        {{ record.name }}
-                                        {% if loop.index == 1 %}<span class="medal">🥇</span>{% endif %}
-                                        {% if loop.index == 2 %}<span class="medal">🥈</span>{% endif %}
-                                        {% if loop.index == 3 %}<span class="medal">🥉</span>{% endif %}
-                                    </td>
-                                    <td class="cell-score">{{ record.score }}</td>
-                                </tr>
-                            {% else %}
-                                <tr class="empty-row"><td colspan="3">Пока нет рекордов</td></tr>
-                            {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
+                {% endfor %}
             </div>
         </div>
 

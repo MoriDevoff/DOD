@@ -6,7 +6,8 @@ from flask import (
 )
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import game, leaderboard
+from . import game
+from .leaderboard import Leaderboard
 from .models import GameSession, PhotoAsset
 from .storage import db
 
@@ -35,8 +36,8 @@ def how_to_play():
 
 @web.get("/play/records/")
 def records():
-    return render_template("records.html", sfu_records=leaderboard.standings("sfu"),
-                           kras_records=leaderboard.standings("kras"))
+    return render_template("records.html", sfu_records=Leaderboard.list("sfu"),
+                           kras_records=Leaderboard.list("kras"))
 
 
 @web.get("/photo/<int:asset_id>")
@@ -142,9 +143,8 @@ def submit_round(active):
         game.advance(active)
         return {}
     if "submit_name" in request.form:
-        record = leaderboard.save(active, request.form.get("name", ""))
-        db.session.flush()
-        return dict(position=leaderboard.standings(active.mode).index(record) + 1)
+        record = Leaderboard.save(active, request.form.get("name", ""))
+        return dict(position=Leaderboard.rank(record))
     abort(400)
 
 

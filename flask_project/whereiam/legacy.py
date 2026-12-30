@@ -12,6 +12,7 @@ from PIL import Image
 
 from . import DJANGO
 from .models import Location, LocationPhoto, MovedSource, Record
+from .names import name_key
 from .photos import rollback_files, store_photo
 from .storage import db
 
@@ -77,7 +78,11 @@ def import_data(rows, media):
                                 longitude=row["longitude"])
                 item.versions.append(LocationPhoto(photo=photo))
             else:
-                item = Record(**key, name=row["name"], score=row["score"])
+                # Keep every historical row, including duplicate display names.
+                guest = name_key(row["name"])
+                if Record.query.filter_by(mode=mode, guest_key=guest).first():
+                    guest = None
+                item = Record(**key, name=row["name"], score=row["score"], guest_key=guest or None)
             db.session.add(item)
             counts[kind] += 1
         db.session.commit()

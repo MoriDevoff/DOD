@@ -220,9 +220,10 @@
             <h2>Итоговый счёт</h2>
             <p>Очки за последний раунд: <span id="last-score">0</span></p>
             <p>Ваши итоговые очки: <span id="total-score">0</span></p>
-            <input type="text" id="player-name" placeholder="Ваше имя">
-            <p id="name-error"></p>
+            <input type="text" maxlength="50" id="player-name" placeholder="Ваше имя">
+            <p role="alert" id="name-error"></p>
             <button id="submit-name">Сохранить рекорд</button>
+            <p><a style="color:white" href="{{ url_for('web.reset_game', mode=mode) }}">Выйти без сохранения</a></p>
         </div>
     </div>
 

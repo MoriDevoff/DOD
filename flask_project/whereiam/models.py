@@ -100,8 +100,10 @@ class Record(db.Model):
     mode = db.Column(db.String, nullable=False)
     name = db.Column(db.String(50), nullable=False)
     score = db.Column(db.Integer, nullable=False)
+    guest_key = db.Column(db.String)
     saved_at = db.Column(db.DateTime)
     __table_args__ = (
+        db.Index("uq_guest_name", "mode", "guest_key", unique=True),
         db.UniqueConstraint("mode", "legacy_id"),
         db.CheckConstraint("mode IN ('sfu','kras')"),
         db.CheckConstraint(

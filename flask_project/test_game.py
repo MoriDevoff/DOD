@@ -25,7 +25,7 @@ def upload(number):
     return FileStorage(stream=data, filename="test.png")
 
 
-class GameTests(TestCase):
+class SessionCase(TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -65,6 +65,8 @@ class GameTests(TestCase):
     def current(self):
         return db.session.get(GameSession, self.key)
 
+
+class GameTests(SessionCase):
     def test_scales(self):
         self.assertAlmostEqual(game.haversine(0, 0, 0, 1), 111.195, places=3)
         for code, perfect, cutoff in [("sfu", 10, 2000), ("kras", 50, 25000)]:
