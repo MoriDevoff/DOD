@@ -250,6 +250,10 @@
                 })
             });
             const data = await response.json();
+            if (data.stopped) {
+                window.location.reload();
+                return;
+            }
             if (!data.success) throw new Error(data.error);
             return data;
         }
@@ -279,7 +283,7 @@
                 }
                 button.disabled = true;
                 try {
-                    await send({next_round: 1});
+                    if (!await send({next_round: 1})) return;
                     window.location.reload();
                 } catch (error) {
                     alert(error.message);
@@ -301,7 +305,8 @@
             button.disabled = true;
             const point = marker.getLatLng();
             try {
-                showResult(await send({confirm_guess: 1, lat: point.lat, lon: point.lng}));
+                const reply = await send({confirm_guess: 1, lat: point.lat, lon: point.lng});
+                if (reply) showResult(reply);
             } catch (error) {
                 alert(error.message);
                 locked = false;
@@ -316,6 +321,7 @@
                 const data = await send({
                     submit_name: 1, name: document.getElementById('player-name').value
                 });
+                if (!data) return;
                 alert('Рекорд сохранён. Место: ' + data.position);
                 window.location.href = "{{ url_for('web.records') }}";
             } catch (error) {

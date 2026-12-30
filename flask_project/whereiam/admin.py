@@ -12,7 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from . import catalog
-from .game import MODES
+from .modes import MODES
 from .models import Account, Location
 from .storage import db
 

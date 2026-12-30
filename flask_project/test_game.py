@@ -1,0 +1,262 @@
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Barrier
+from unittest import TestCase
+from unittest.mock import patch
+
+from flask_migrate import upgrade
+from PIL import Image
+from sqlalchemy.exc import OperationalError
+from werkzeug.datastructures import FileStorage
+
+from whereiam import create_app, game
+from whereiam.catalog import publish
+from whereiam.models import GameSession, Location, RoundResult
+from whereiam.storage import db
+
+
+def upload(number):
+    data = BytesIO()
+    Image.new("RGB", (4, 4), (number, 0, 0)).save(data, "PNG")
+    data.seek(0)
+    return FileStorage(stream=data, filename="test.png")
+
+
+class GameTests(TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.app = create_app(Path(tmp.name))
+        self.app.testing = True
+        self.client = self.app.test_client()
+        with self.app.app_context():
+            upgrade()
+            self.addCleanup(db.engine.dispose)
+            for mode in game.MODES:
+                for i in range(6):
+                    self.add(mode, i)
+
+    def add(self, mode, i):
+        fields = dict(mode=mode, latitude="56.00" + str(i), longitude="92.78")
+        self.assertEqual(publish(None, fields, upload(i)), {})
+
+    def start(self, mode="sfu"):
+        response = self.client.get(f"/play/start/{mode}/", follow_redirects=True)
+        self.assertEqual(response.status_code, 200)
+        with self.client.session_transaction() as browser:
+            self.token = browser["csrf"]
+            self.key = browser[mode]
+        self.mode = mode
+        return response
+
+    def send(self, number, client=None, **fields):
+        return (client or self.client).post(
+            f"/play/{self.mode}/", headers={"X-CSRFToken": self.token},
+            data=dict(game=self.key, round=number, **fields),
+        )
+
+    def guess(self, number=1, **options):
+        return self.send(number, confirm_guess=1, lat=options.pop("lat", 56),
+                         lon=92.78, **options)
+
+    def current(self):
+        return db.session.get(GameSession, self.key)
+
+    def test_scales(self):
+        self.assertAlmostEqual(game.haversine(0, 0, 0, 1), 111.195, places=3)
+        for code, perfect, cutoff in [("sfu", 10, 2000), ("kras", 50, 25000)]:
+            config = game.MODES[code]
+            scores = [config.points(m / 1000) for m in range(30001)]
+            self.assertEqual(scores[perfect], 5000)
+            self.assertLess(scores[perfect + 1], 5000)
+            self.assertEqual(scores[cutoff], 0)
+            self.assertEqual(scores, sorted(scores, reverse=True))
+            self.assertEqual(config.bounds, self.app.config["AREAS"][code])
+
+    def test_selection_and_failed_restart(self):
+        for mode in game.MODES:
+            with self.app.app_context():
+                rows = Location.query.filter_by(mode=mode).order_by(Location.id).all()
+                rows[0].active = False
+                rows[1].photo = rows[2].photo
+                rows[3].latitude = 20
+                db.session.commit()
+            with patch.dict(game.MODES, {mode: replace(game.MODES[mode], rounds=3)}):
+                self.assertIn("Раунд 1 из 3", self.start(mode).text)
+                with self.app.app_context():
+                    turns = self.current().rounds
+                    self.assertEqual(len({t.photo_id for t in turns}), 3)
+                    self.assertTrue(all(t.location.mode == mode and t.location.active for t in turns))
+                    path = self.app.config["MEDIA_ROOT"] / turns[-1].photo.path
+                    original = path.read_bytes()
+                    path.write_bytes(b"corrupt")
+                response = self.client.get(f"/play/start/{mode}/")
+                self.assertEqual(response.status_code, 409)
+                self.assertIn("2 из 3", response.text)
+                path.write_bytes(original)
+                with self.app.app_context():
+                    self.assertEqual(self.current().state, "ACTIVE")
+                    self.assertEqual(GameSession.query.filter_by(mode=mode).count(), 1)
+
+    def test_isolated_reset_and_restart(self):
+        self.start("sfu")
+        old = self.key
+        self.assertEqual(self.send(1, next_round=1).status_code, 400)
+        self.assertEqual(self.guess().status_code, 200)
+        self.start("kras")
+        city = self.key
+        self.client.get("/play/reset/sfu/")
+        with self.app.app_context():
+            stopped = db.session.get(GameSession, old)
+            self.assertEqual(stopped.state, "CANCELLED")
+            self.assertEqual(stopped.total_score, stopped.rounds[0].result.score)
+            self.assertEqual(self.current().state, "ACTIVE")
+        with self.client.session_transaction() as browser:
+            self.assertNotIn("sfu", browser)
+            self.assertEqual(browser["kras"], city)
+        self.start("kras")
+        with self.app.app_context():
+            self.assertEqual(db.session.get(GameSession, city).state, "CANCELLED")
+            self.assertEqual((self.current().total_score, self.current().current), (0, 1))
+
+    def test_full_games_and_late_retry(self):
+        for mode in game.MODES:
+            self.start(mode)
+            issued = set()
+            for number in range(1, 6):
+                with self.app.app_context():
+                    active = self.current()
+                    self.assertEqual(active.state, "ACTIVE")
+                    turn = active.rounds[number - 1]
+                    self.assertNotIn(turn.location_id, issued)
+                    issued.add(turn.location_id)
+                    latitude = turn.target_lat
+                reply = self.guess(number, lat=latitude).get_json()
+                self.assertEqual(reply["total_score"], 5000 * number)
+                self.assertEqual(reply["is_last_round"], number == 5)
+                if number == 1:
+                    first = reply
+                self.assertEqual(self.guess(number, lat=0).get_json(), reply)
+                self.assertEqual(self.send(number, next_round=1).status_code,
+                                 200 if number < 5 else 400)
+            self.assertEqual(self.guess(1, lat=0).get_json(), first)
+            with self.app.app_context():
+                self.assertEqual(self.current().state, "COMPLETED")
+                self.assertEqual(self.current().total_score, 25000)
+            self.client.get(f"/play/reset/{mode}/")
+            with self.app.app_context():
+                self.assertEqual(self.current().state, "COMPLETED")
+
+    def test_concurrent_confirm(self):
+        for mode in game.MODES:
+            self.start(mode)
+            key = self.app.config["SESSION_COOKIE_NAME"]
+            cookie = self.client.get_cookie(key).value
+            barrier = Barrier(2)
+
+            def confirm(lat):
+                client = self.app.test_client()
+                client.set_cookie(key, cookie)
+                barrier.wait(timeout=10)
+                response = self.guess(client=client, lat=lat)
+                self.assertEqual(response.status_code, 200)
+                return response.get_json()
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                a, b = pool.map(confirm, [56, 55])
+            self.assertEqual(a, b)
+            with self.app.app_context():
+                active = self.current()
+                self.assertEqual(active.total_score, a["score"])
+                self.assertEqual(RoundResult.query.filter_by(round_id=active.rounds[0].id).count(), 1)
+
+    def test_retry_after_database_error(self):
+        self.start()
+        self.assertEqual(self.guess(lat="nan").status_code, 400)
+
+        def fail_after_flush():
+            db.session.flush()
+            raise OperationalError("test", {}, None)
+
+        with self.assertLogs("whereiam", level="ERROR"), patch.object(
+            db.session, "commit", side_effect=fail_after_flush
+        ):
+            self.assertEqual(self.guess().status_code, 503)
+        with self.app.app_context():
+            self.assertEqual(RoundResult.query.count(), 0)
+            self.assertEqual(self.current().total_score, 0)
+            self.assertEqual(self.current().state, "ACTIVE")
+        self.assertEqual(self.guess().status_code, 200)
+        with self.app.app_context():
+            self.assertEqual(RoundResult.query.count(), 1)
+            self.assertEqual(self.current().total_score, RoundResult.query.one().score)
+
+    def test_catalog_changes_during_game(self):
+        for mode in game.MODES:
+            self.start(mode)
+            with self.app.app_context():
+                active = self.current()
+                first, second, third = active.rounds[:3]
+                original = (first.target_lat, first.photo_id)
+                removed = second.location_id
+                changed = third.location_id
+                fields = dict(mode=mode, latitude="56.008", longitude="92.78")
+                self.assertEqual(publish(first.location, fields, upload(101)), {})
+                self.assertEqual(publish(third.location, fields, upload(102)), {})
+                first.location.active = second.location.active = False
+                db.session.commit()
+            self.assertIn(f'/photo/{original[1]}', self.client.get(f"/play/{mode}/").text)
+            self.assertEqual(self.guess(lat=original[0]).get_json()["score"], 5000)
+            self.assertEqual(self.send(1, next_round=1).status_code, 200)
+            with self.app.app_context():
+                turns = self.current().rounds
+                self.assertEqual(len({t.location_id for t in turns}), 5)
+                self.assertNotIn(removed, {t.location_id for t in turns})
+                self.assertEqual((turns[0].target_lat, turns[0].photo_id), original)
+                self.assertEqual(turns[2].location_id, changed)
+                self.assertEqual(turns[2].target_lat, 56.008)
+                self.assertEqual(turns[2].photo_id, turns[2].location.photo_id)
+
+    def test_shortage_keeps_confirmed_score(self):
+        for mode in game.MODES:
+            self.start(mode)
+            with self.app.app_context():
+                first = self.current().rounds[0]
+                latitude = first.target_lat
+                for item in game.available(mode):
+                    if item.id != first.location_id:
+                        item.active = False
+                db.session.commit()
+            reply = self.guess(lat=latitude).get_json()
+            self.assertEqual(reply["score"], 5000)
+            stopped = self.send(1, next_round=1)
+            self.assertEqual(stopped.status_code, 409)
+            self.assertTrue(stopped.get_json()["stopped"])
+            self.assertIn("Сохранено очков: 5000", self.client.get(f"/play/{mode}/").text)
+            self.assertEqual(self.guess().get_json(), reply)
+            with self.app.app_context():
+                session = self.current()
+                self.assertEqual((session.state, session.current, session.total_score),
+                                 ("CANCELLED", 1, 5000))
+                self.assertEqual(session.rounds[0].result.score, 5000)
+                self.assertIsNone(session.record)
+
+    def test_missing_current_file(self):
+        self.start()
+        self.assertEqual(self.guess().status_code, 200)
+        self.assertEqual(self.send(1, next_round=1).status_code, 200)
+        with self.app.app_context():
+            turn = self.current().rounds[1]
+            score = self.current().total_score
+            (self.app.config["MEDIA_ROOT"] / turn.photo.path).unlink()
+        response = self.client.get("/play/sfu/")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn(f"Сохранено очков: {score}", response.text)
+        self.assertEqual(self.guess(2).status_code, 409)
+        with self.app.app_context():
+            self.assertEqual(self.current().state, "CANCELLED")
+            self.assertEqual(self.current().total_score, score)
+            self.assertEqual(RoundResult.query.count(), 1)

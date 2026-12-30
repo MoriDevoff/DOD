@@ -5,6 +5,7 @@ from secrets import token_hex
 from flask import Flask
 from sqlalchemy import URL
 
+from .modes import MODES
 from .storage import db, migrate
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,10 +28,7 @@ def create_app(data_dir=None):
         SESSION_COOKIE_NAME="whereiam_game",
         SESSION_COOKIE_SAMESITE="Lax",
         PHOTO_LIMIT=5 * 1024 * 1024,
-        AREAS={
-            "sfu": (55.993, 56.009, 92.762, 92.802),
-            "kras": (55.950, 56.030, 92.750, 92.940),
-        },
+        AREAS={code: mode.bounds for code, mode in MODES.items()},
     )
     db.init_app(app)
     migrate.init_app(app, db, directory=str(ROOT / "migrations"))

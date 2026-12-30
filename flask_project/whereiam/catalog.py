@@ -19,7 +19,7 @@ SORTS = {
 
 
 def available(mode):
-    query = db.select(Location).filter_by(mode=mode, active=True)
+    query = db.select(Location).filter_by(mode=mode, active=True).options(joinedload(Location.photo))
     return list(db.session.scalars(query))
 
 
