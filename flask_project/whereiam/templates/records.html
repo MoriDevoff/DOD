@@ -186,6 +186,9 @@
                                     <td class="cell-rank">{{ loop.index }}</td>
                                     <td class="cell-name">
                                         {{ record.name }}
+                                        {% if player and record.account_id == player.id %}
+                                        <strong style="color:#ffe59b"> · Вы</strong>
+                                        {% endif %}
                                         {% if loop.index == 1 %}<span class="medal">🥇</span>{% endif %}
                                         {% if loop.index == 2 %}<span class="medal">🥈</span>{% endif %}
                                         {% if loop.index == 3 %}<span class="medal">🥉</span>{% endif %}

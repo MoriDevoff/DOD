@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from . import game
 from .leaderboard import Leaderboard
 from .models import GameSession, PhotoAsset
+from .players import current_player
 from .storage import db
 
 web = Blueprint("web", __name__)
@@ -16,7 +17,8 @@ web = Blueprint("web", __name__)
 
 @web.get("/")
 def home():
-    return render_template("home.html")
+    return render_template("home.html", player=current_player(),
+                           csrf=session.setdefault("player_csrf", token_hex(24)))
 
 
 @web.get("/authors/")
@@ -36,7 +38,8 @@ def how_to_play():
 
 @web.get("/play/records/")
 def records():
-    return render_template("records.html", sfu_records=Leaderboard.list("sfu"),
+    return render_template("records.html", player=current_player(),
+                           sfu_records=Leaderboard.list("sfu"),
                            kras_records=Leaderboard.list("kras"))
 
 
@@ -110,7 +113,7 @@ def round_page(mode):
     if active.state == "CANCELLED":
         return render_template("play.html", error=stop_message(active)), 409
     return render_template(
-        "round.html", mode=mode, config_mode=game.MODES[mode],
+        "round.html", mode=mode, config_mode=game.MODES[mode], player=current_player(),
         csrf_token=session.setdefault("csrf", token_hex(24)), game_token=active.id,
         current_round=active.current, total_rounds=len(active.rounds),
         total=active.total_score, saved=result_data(turn) if turn.result else None,
@@ -143,7 +146,7 @@ def submit_round(active):
         game.advance(active)
         return {}
     if "submit_name" in request.form:
-        record = Leaderboard.save(active, request.form.get("name", ""))
+        record = Leaderboard.save(active, request.form.get("name", ""), current_player())
         return dict(position=Leaderboard.rank(record))
     abort(400)
 

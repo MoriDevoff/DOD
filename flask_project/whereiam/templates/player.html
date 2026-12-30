@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ 'Регистрация' if register else 'Вход' }} · Где я?</title>
+  <style>
+    * {box-sizing:border-box}
+    body {margin:0; min-height:100svh; display:grid; place-items:center; padding:20px;
+          color:white; background:radial-gradient(ellipse at top,#314875,#121928 75%);
+          font:16px/1.5 system-ui,sans-serif}
+    main {width:min(420px,100%); background:#10192b; padding:clamp(20px,5vw,36px);
+          border:1px solid #536a9a; border-radius:20px}
+    h1 {margin:14px 0; font-size:1.75rem}
+    a {color:#b4c9ff; text-underline-offset:4px}
+    label,button {display:block; margin-top:18px}
+    input,button {font:inherit; border-radius:9px; width:100%; padding:11px 14px}
+    input {background:#202d48; color:white; border:1px solid #667698; margin-top:6px}
+    button {background:#4561d6; color:white; font-weight:600; cursor:pointer; border:0}
+    [role=alert] {color:#ffb5ab}
+  </style>
+</head>
+<body>
+<main>
+  <a href="{{ url_for('web.home') }}">← К игре</a>
+  <h1>{{ 'Регистрация' if register else 'Вход игрока' }}</h1>
+  <form method="post">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+    <label>Имя игрока<input name="username" autocomplete="username" maxlength="50"
+              required value="{{ request.form.get('username', '') }}"></label>
+    <label>Пароль<input type="password" name="password" required maxlength="128"
+             autocomplete="{{ 'new-password' if register else 'current-password' }}"></label>
+    {% if register %}
+    <small>От 8 до 128 символов</small>
+    <label>Повторите пароль<input name="repeat" type="password" autocomplete="new-password" required></label>
+    {% endif %}
+    <button>{{ 'Создать профиль' if register else 'Войти' }}</button>
+  </form>
+  <p>{% if register %}<a href="{{ url_for('players.login') }}">У меня есть профиль</a>
+     {% else %}<a href="{{ url_for('players.register') }}">Зарегистрироваться</a>{% endif %}</p>
+</main>
+</body>
+</html>

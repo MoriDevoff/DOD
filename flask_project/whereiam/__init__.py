@@ -34,10 +34,12 @@ def create_app(data_dir=None):
     migrate.init_app(app, db, directory=str(ROOT / "migrations"))
     from . import models
     from .routes import web
+    from .players import players
     from .legacy import import_command
     from .admin import admin, create_admin
 
     app.register_blueprint(web)
+    app.register_blueprint(players)
     app.register_blueprint(admin)
     app.cli.add_command(create_admin)
     app.cli.add_command(import_command)

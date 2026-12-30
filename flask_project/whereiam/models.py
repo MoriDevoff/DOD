@@ -10,6 +10,7 @@ def new_id():
 class Account(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     username = db.Column(db.String(80), unique=True, nullable=False)
+    player_key = db.Column(db.String, unique=True, index=True)
     password_hash = db.Column(db.String, nullable=False)
     role = db.Column(db.String, nullable=False, default="player")
     session_hash = db.Column(db.String(64))
@@ -100,6 +101,8 @@ class Record(db.Model):
     mode = db.Column(db.String, nullable=False)
     name = db.Column(db.String(50), nullable=False)
     score = db.Column(db.Integer, nullable=False)
+    account_id = db.Column(db.ForeignKey("account.id"))
+    account = db.relationship(Account)
     guest_key = db.Column(db.String)
     saved_at = db.Column(db.DateTime)
     __table_args__ = (

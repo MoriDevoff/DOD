@@ -6,6 +6,11 @@
     <title>Где я?</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='mainpage/style.css') }}">
     <link href="https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
+    <style>
+        .profile-bar { margin:16px auto; color:#fff; font-size:1.15rem; overflow-wrap:anywhere }
+        .profile-bar a,.profile-bar button { padding:8px; color:white; background:none; border:0;
+            text-decoration:underline; text-underline-offset:4px; cursor:pointer; font:inherit }
+    </style>
 </head>
 <body class="page-home">
     {% include '_institute_logo.html' %}
@@ -20,6 +25,18 @@
             <a href="{{ url_for('web.records') }}" class="mode-button home-extra-button">Рекорды</a>
             <a href="{{ url_for('web.how_to_play') }}" class="mode-button home-extra-button">Как играть</a>
             <a href="{{ url_for('admin.index') }}" class="mode-button home-extra-button">Управление локациями</a>
+        </div>
+
+        <div class="profile-bar">
+            {% if player %}
+            <form method="post" action="{{ url_for('players.logout') }}">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <strong>{{ player.username }}</strong> · <button>Выйти</button>
+            </form>
+            {% else %}
+            <a href="{{ url_for('players.login') }}">Войти</a> ·
+            <a href="{{ url_for('players.register') }}">Регистрация</a>
+            {% endif %}
         </div>
 
         <div class="home-cubes" aria-label="Кубики СФУ">
