@@ -1,0 +1,99 @@
+{% extends 'admin/base.html' %}
+{% block title %}{{ 'Изменить локацию' if item else 'Новая локация' }}{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+{% endblock %}
+{% block main %}
+<h1>{{ 'Локация № ' ~ item.id if item else 'Новая локация' }}</h1>
+<form class="panel editor" method="post" enctype="multipart/form-data">
+  <div class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if errors.save %}<p role="alert" class="error">{{ errors.save }}</p>{% endif %}
+    <label>Режим
+      <select id="mode" name="mode" required>
+        <option value="">Выберите режим</option>
+        {% for code, cfg in modes.items() %}
+          <option value="{{ code }}" {% if values.mode == code %}selected{% endif %}>{{ cfg.title }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    {% if errors.mode %}<div class="error">{{ errors.mode }}</div>{% endif %}
+    {% if item %}
+      <img class="preview" src="{{ url_for('web.photo', asset_id=item.photo_id) }}" alt="Текущее фото">
+      <details>
+        <summary>Версии фото ({{ item.versions|length }})</summary>
+        {% for version in item.versions %}
+          <a href="{{ url_for('web.photo', asset_id=version.photo_id) }}">Версия {{ loop.index }}</a>
+        {% endfor %}
+      </details>
+    {% endif %}
+    <label>{{ 'Заменить фото (по желанию)' if item else 'Фото' }}
+      <input type="file" name="photo" accept="image/jpeg,image/png" {% if not item %}required{% endif %}>
+    </label>
+    <small>JPEG или PNG до {{ '%g'|format(limit) }} МиБ.</small>
+    {% if errors.photo %}<div class="error">{{ errors.photo }}</div>{% endif %}
+    {% if errors %}<div role="alert">При повторной отправке выберите файл заново.</div>{% endif %}
+    {% for key, label in [('latitude','Широта'), ('longitude','Долгота')] %}
+      <label>{{ label }}<input id="{{ key }}" name="{{ key }}" inputmode="decimal" value="{{ values.get(key,'') }}" required></label>
+      {% if errors[key] %}<div class="error">{{ errors[key] }}</div>{% endif %}
+    {% endfor %}
+    {% if errors.area %}<div class="error">{{ errors.area }}</div>{% endif %}
+    <div class="row"><button>Сохранить</button><a href="{{ url_for('admin.index') }}">Отмена</a></div>
+  </div>
+  <div>
+    <div id="map"></div>
+    <p class="note" id="hint" role="status">Введите координаты вручную, если карта недоступна.</p>
+  </div>
+</form>
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const hint = document.getElementById('hint');
+    if (!window.L) {
+        document.getElementById('map').hidden = true;
+        return;
+    }
+    const areas = {{ config.AREAS|tojson }};
+    const select = document.getElementById('mode');
+    const lat = document.getElementById('latitude');
+    const lon = document.getElementById('longitude');
+    const map = L.map('map');
+    const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(map);
+    hint.textContent = 'Нажмите на карту или перетащите метку. Контур показывает границы режима.';
+    tiles.on('tileerror', () => {
+        hint.textContent = 'Не удалось загрузить карту целиком. Введите координаты вручную.';
+    });
+    let border, marker;
+    function frame() {
+        const [south, north, west, east] = areas[select.value || 'kras'];
+        if (border) border.remove();
+        border = L.rectangle([[south, west], [north, east]], {fillOpacity: 0.05, interactive: false}).addTo(map);
+        map.fitBounds(border.getBounds(), {padding:[16,16]});
+    }
+    function pick(point) {
+        lat.value = point.lat.toFixed(7);
+        lon.value = point.lng.toFixed(7);
+        updateMarker();
+    }
+    function updateMarker() {
+        const x = Number(lat.value.replace(',', '.'));
+        const y = Number(lon.value.replace(',', '.'));
+        if (!lat.value.trim() || !lon.value.trim() || !(Math.abs(x)<=90 && Math.abs(y)<=180)) return;
+        if (!marker) {
+            marker = L.marker([x, y], {draggable:true}).addTo(map);
+            marker.on('dragend', () => pick(marker.getLatLng()));
+        }
+        marker.setLatLng([x,y]);
+        map.panTo([x,y]);
+    }
+    select.addEventListener('change', frame);
+    map.on('click', event => pick(event.latlng));
+    lat.addEventListener('change', updateMarker);
+    lon.addEventListener('change', updateMarker);
+    frame();
+    updateMarker();
+});
+</script>
+{% endblock %}

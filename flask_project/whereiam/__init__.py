@@ -1,0 +1,46 @@
+import os
+from pathlib import Path
+from secrets import token_hex
+
+from flask import Flask
+from sqlalchemy import URL
+
+from .storage import db, migrate
+
+ROOT = Path(__file__).resolve().parents[1]
+DJANGO = ROOT.parent / "my_django_project"
+
+
+def create_app(data_dir=None):
+    default = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "WhereIAm" / "data"
+    data = Path(data_dir or os.environ.get("WHEREIAM_DATA", default)).resolve()
+    data.mkdir(parents=True, exist_ok=True)
+    app = Flask(__name__, instance_path=str(data), static_folder=str(DJANGO / "static"))
+    key = data / "session.key"
+    if not key.exists():
+        with key.open("x", encoding="ascii") as output:
+            output.write(token_hex(32))
+    app.config.update(
+        SECRET_KEY=key.read_text(encoding="ascii"),
+        SQLALCHEMY_DATABASE_URI=URL.create("sqlite", database=str(data / "whereiam.sqlite3")),
+        MEDIA_ROOT=data / "media",
+        SESSION_COOKIE_NAME="whereiam_game",
+        SESSION_COOKIE_SAMESITE="Lax",
+        PHOTO_LIMIT=5 * 1024 * 1024,
+        AREAS={
+            "sfu": (55.993, 56.009, 92.762, 92.802),
+            "kras": (55.950, 56.030, 92.750, 92.940),
+        },
+    )
+    db.init_app(app)
+    migrate.init_app(app, db, directory=str(ROOT / "migrations"))
+    from . import models
+    from .routes import web
+    from .legacy import import_command
+    from .admin import admin, create_admin
+
+    app.register_blueprint(web)
+    app.register_blueprint(admin)
+    app.cli.add_command(create_admin)
+    app.cli.add_command(import_command)
+    return app

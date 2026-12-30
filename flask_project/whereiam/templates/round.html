@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
+    <title>Режим {{ config_mode.title }}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='mainpage/style.css') }}">
+    <link href="https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        /* Общий контейнер для игры — фиксированная структура */
+        .game-container {
+            display: flex;
+            width: 100vw;
+            height: 80vh;
+            overflow: hidden;
+            position: relative;
+            z-index: 1;
+        }
+
+        .photo-section {
+            width: 35%;
+            padding: 20px;
+            background: rgba(0, 0, 0, 0.7);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 20px;
+            overflow-y: auto;
+        }
+
+        .photo-section img {
+            width: 100%;
+            max-height: 50vh;
+            object-fit: cover;
+            border: 4px solid #fff;
+            box-shadow: 0 8px 16px rgba(0,0,0,0.5);
+        }
+
+        .map-section {
+            width: 65%;
+            height: 100%;
+        }
+
+        #map {
+            width: 100%;
+            height: 100%;
+            border-left: 4px solid #fff;
+        }
+
+        /* Уведомление под фото — стилизовано ретро */
+        #round-result {
+            background: rgba(231, 76, 60, 0.9);
+            padding: 15px;
+            border-radius: 8px;
+            font-size: 1.2rem;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.4);
+            text-align: center;
+            width: 100%;
+            transition: opacity 0.3s ease;
+        }
+
+        #round-result.hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        #confirm-btn {
+            padding: 10px 30px;
+            font-size: 1.5rem;
+            background-color: #5c7cfa;
+            border: none;
+            border-radius: 8px;
+            color: white;
+            cursor: pointer;
+            transition: transform 0.3s;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.3);
+        }
+
+        #confirm-btn:hover {
+            transform: scale(1.05);
+        }
+
+        #confirm-btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .button2 {
+            padding: 10px 30px;
+            font-size: 1.5rem;
+            background-color: #e74c3c;
+            border: none;
+            border-radius: 8px;
+            color: white;
+            cursor: pointer;
+            transition: transform 0.3s;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.3);
+            font-family: 'Exo 2', system-ui, sans-serif;
+            width: 100%;
+            max-width: 260px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            text-decoration: none;
+        }
+
+        .button2:hover {
+            transform: scale(1.05);
+        }
+
+        /* Финальное модальное — по центру, с блюром */
+        .modal {
+            display: none;
+            position: fixed;
+            z-index: 1000;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.8);
+            justify-content: center;
+            align-items: center;
+        }
+
+        .modal-content {
+            background: rgba(0,0,0,0.9);
+            padding: 30px;
+            border-radius: 12px;
+            color: white;
+            text-align: center;
+            box-shadow: 0 8px 16px rgba(0,0,0,0.6);
+            width: 40%;
+            border: 2px solid #5c7cfa;
+        }
+
+        .modal-content input {
+            padding: 10px;
+            margin: 10px 0;
+            width: 80%;
+            font-size: 1rem;
+            font-family: 'Exo 2', system-ui, sans-serif;
+            background: #333;
+            color: white;
+            border: 2px solid #5c7cfa;
+        }
+
+        .blur {
+            filter: blur(5px);
+            pointer-events: none;
+        }
+
+        .round-info {
+            font-size: 1.8rem;
+            margin-bottom: 20px;
+            text-shadow: 2px 2px 4px #000;
+            color: #fff;
+        }
+
+        #name-error {
+            color: #ff6b6b;
+            font-size: 1rem;
+            min-height: 20px;
+        }
+
+        #submit-name {
+            padding: 15px 40px;
+            font-size: 1.6rem;
+            background-color: #5c7cfa;
+            border: none;
+            border-radius: 8px;
+            color: white;
+            cursor: pointer;
+            transition: all 0.3s;
+            box-shadow: 0 4px 8px rgba(0, 0, 0, 0.4);
+            font-family: 'Exo 2', system-ui, sans-serif;
+        }
+
+        #submit-name:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 8px 16px rgba(0, 0, 0, 0.5);
+            background-color: #4c6ef5;
+        }
+
+        #submit-name:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .loading {
+            opacity: 0.7;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+    <div class="background-slider"></div>
+
+    <div class="game-container">
+        <div class="photo-section">
+            <div class="round-info">{{ config_mode.title }} · Раунд {{ current_round }} из {{ total_rounds }}<br>Счёт <span id="sum">{{ total }}</span></div>
+            <img src="{{ photo_url }}" alt="Угадайте место">
+            <div id="round-result" class="hidden"></div>
+            <button id="confirm-btn">Подтвердить выбор</button>
+            <a class="button2" id="exit-btn" href="{{ url_for('web.reset_game', mode=mode) }}">Выйти</a>
+        </div>
+        <div class="map-section">
+            <div id="map"></div>
+        </div>
+    </div>
+
+    <!-- Финальное модальное окно -->
+    <div id="final-modal" class="modal">
+        <div class="modal-content">
+            <h2>Итоговый счёт</h2>
+            <p>Очки за последний раунд: <span id="last-score">0</span></p>
+            <p>Ваши итоговые очки: <span id="total-score">0</span></p>
+            <input type="text" id="player-name" placeholder="Ваше имя">
+            <p id="name-error"></p>
+            <button id="submit-name">Сохранить рекорд</button>
+        </div>
+    </div>
+
+    <script>
+        const token = {{ csrf_token|tojson }};
+        const map = L.map('map').setView(
+            [{{ config_mode.latitude }}, {{ config_mode.longitude }}], {{ config_mode.zoom }}
+        );
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
+        }).addTo(map);
+
+        const button = document.getElementById('confirm-btn');
+        const modal = document.getElementById('final-modal');
+        const saved = {{ saved|tojson }};
+        let marker;
+        let locked = Boolean(saved);
+
+        async function send(fields) {
+            const response = await fetch(window.location.href, {
+                method: 'POST',
+                headers: { 'X-CSRFToken': token },
+                body: new URLSearchParams({
+                    game: {{ game_token|tojson }}, round: {{ current_round }}, ...fields
+                })
+            });
+            const data = await response.json();
+            if (!data.success) throw new Error(data.error);
+            return data;
+        }
+
+        function showResult(data) {
+            locked = true;
+            const target = [data.correct_lat, data.correct_lon];
+            const guess = [data.user_lat, data.user_lon];
+            if (marker) marker.remove();
+            L.marker(guess).addTo(map).bindTooltip('Ваш ответ');
+            L.circleMarker(target, {color: 'green', fillOpacity: 0.9}).addTo(map)
+                .bindTooltip('Верная точка');
+            L.polyline([guess, target], {color: 'red'}).addTo(map);
+            map.fitBounds([guess, target], {padding: [50, 50], maxZoom: 18});
+            const panel = document.getElementById('round-result');
+            panel.textContent = 'Очки: ' + data.score + ' · Расстояние: ' + data.distance + ' км';
+            panel.classList.remove('hidden');
+            document.getElementById('sum').textContent = data.total_score;
+            document.getElementById('total-score').textContent = data.total_score;
+            document.getElementById('last-score').textContent = data.score;
+            button.textContent = data.is_last_round ? 'Сохранить результат' : 'Далее';
+            button.disabled = false;
+            button.onclick = async () => {
+                if (data.is_last_round) {
+                    modal.style.display = 'flex';
+                    return;
+                }
+                button.disabled = true;
+                try {
+                    await send({next_round: 1});
+                    window.location.reload();
+                } catch (error) {
+                    alert(error.message);
+                    button.disabled = false;
+                }
+            };
+        }
+
+        map.on('click', event => {
+            if (locked) return;
+            if (marker) marker.remove();
+            marker = L.marker(event.latlng).addTo(map);
+            button.disabled = false;
+        });
+        button.disabled = true;
+        button.onclick = async () => {
+            if (!marker) return;
+            locked = true;
+            button.disabled = true;
+            const point = marker.getLatLng();
+            try {
+                showResult(await send({confirm_guess: 1, lat: point.lat, lon: point.lng}));
+            } catch (error) {
+                alert(error.message);
+                locked = false;
+                button.disabled = false;
+            }
+        };
+        if (saved) showResult(saved);
+
+        document.getElementById('submit-name').onclick = async function () {
+            this.disabled = true;
+            try {
+                const data = await send({
+                    submit_name: 1, name: document.getElementById('player-name').value
+                });
+                alert('Рекорд сохранён. Место: ' + data.position);
+                window.location.href = "{{ url_for('web.records') }}";
+            } catch (error) {
+                document.getElementById('name-error').textContent = error.message;
+                this.disabled = false;
+            }
+        };
+    </script>
+    {% include '_site_footer.html' %}
+    <script src="{{ url_for('static', filename='mainpage/script.js') }}"></script>
+</body>
+</html>
