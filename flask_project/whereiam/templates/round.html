@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <style>
+        .background-slider { position:fixed; transform:none }
         /* Общий контейнер для игры — фиксированная структура */
         .game-container {
             display: flex;
@@ -34,12 +35,13 @@
         .photo-section img {
             width: 100%;
             max-height: 50vh;
-            object-fit: cover;
+            object-fit: contain;
             border: 4px solid #fff;
             box-shadow: 0 8px 16px rgba(0,0,0,0.5);
         }
 
         .map-section {
+            position: relative;
             width: 65%;
             height: 100%;
         }
@@ -196,6 +198,40 @@
             opacity: 0.7;
             pointer-events: none;
         }
+        .map-warning {
+            position:absolute; z-index:1001; left:50%; top:12px; transform:translateX(-50%);
+            background:#152136; color:white; box-shadow:0 6px 26px #0005;
+            width:min(420px,95%); padding:12px; border-radius:12px;
+        }
+        .map-warning button { padding:9px 14px; cursor:pointer; font:inherit; border:0;
+            border-radius:7px; color:#152136; background:white; margin:6px; }
+        .modal { z-index:1100; overflow:auto }
+        .modal-content { width:min(480px,94%); max-height:94dvh; overflow:auto }
+        .photo-section { background:#141c2e; gap:14px; justify-content:safe center }
+        .photo-section img { min-height:0; border-radius:10px; border:0 }
+        .round-info { margin:0; font-size:clamp(18px,2vw,26px) }
+        #round-result.hidden { display:none }
+        #round-result { background:#203659; line-height:1.55; font-size:1.05rem }
+        #confirm-btn,.button2 { font:600 1.05rem system-ui; padding:13px 15px; width:100%; max-width:320px }
+        .button2 { background:#34425d }
+        @media(max-width:760px) {
+            body { height:auto; overflow-y:auto; justify-content:start; background:#141c2e }
+            body:has(.game-container) .game-container {
+                height:auto; max-height:none; min-height:calc(100dvh - var(--site-footer-height));
+                flex-direction:column; overflow:visible
+            }
+            .photo-section { display:grid; grid-template-columns: 1fr auto; width:100%;
+                padding:12px; gap:10px; overflow:visible }
+            .round-info, .photo-section img, #round-result { grid-column:1/-1 }
+            .round-info br { display:none }
+            .round-info br + span { margin-left:3px }
+            .photo-section img { height:clamp(138px,25dvh,270px); background:#101524 }
+            .map-section { width:100%; flex:1; min-height:290px }
+            #map { position:absolute; inset:0; border:0 }
+            #round-result { padding:8px; font-size:.94rem }
+            #confirm-btn { max-width:none }
+            .button2,#confirm-btn { padding:12px 10px; font-size:.96rem }
+        }
     </style>
 </head>
 <body>
@@ -203,19 +239,23 @@
 
     <div class="game-container">
         <div class="photo-section">
-            <div class="round-info">{{ config_mode.title }} · Раунд {{ current_round }} из {{ total_rounds }}<br>Счёт <span id="sum">{{ total }}</span></div>
+            <div class="round-info">{{ config_mode.title }} · Раунд {{ current_round }} из {{ total_rounds }} <br>Счёт <span id="sum">{{ total }}</span></div>
             <img src="{{ photo_url }}" alt="Угадайте место">
-            <div id="round-result" class="hidden"></div>
+            <div role="status" id="round-result" class="hidden"></div>
             <button id="confirm-btn">Подтвердить выбор</button>
             <a class="button2" id="exit-btn" href="{{ url_for('web.reset_game', mode=mode) }}">Выйти</a>
         </div>
         <div class="map-section">
-            <div id="map"></div>
+            <div id="map" aria-label="Карта для выбора места"></div>
+            <div class="map-warning" id="map-warning" role="alert" hidden>
+                Карта недоступна. Задание и счёт сохранены.
+                <button type="button" id="retry-map">Загрузить карту снова</button>
+            </div>
         </div>
     </div>
 
     <!-- Финальное модальное окно -->
-    <div id="final-modal" class="modal">
+    <div id="final-modal" class="modal" role="dialog" aria-modal="true" aria-label="Сохранение результата">
         <div class="modal-content">
             <h2>Итоговый счёт</h2>
             <p>Очки за последний раунд: <span id="last-score">0</span></p>
@@ -231,12 +271,31 @@
 
     <script>
         const token = {{ csrf_token|tojson }};
-        const map = L.map('map').setView(
-            [{{ config_mode.latitude }}, {{ config_mode.longitude }}], {{ config_mode.zoom }}
-        );
-        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-            maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
-        }).addTo(map);
+        const warning = document.getElementById('map-warning');
+        const retry = document.getElementById('retry-map');
+        const draftKey = 'guess-' + {{ game_token|tojson }} + '-' + {{ current_round }};
+        let map, tiles;
+        if (window.L) {
+            map = L.map('map').setView(
+                [{{ config_mode.latitude }}, {{ config_mode.longitude }}], {{ config_mode.zoom }}
+            );
+            tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                maxZoom: 19,
+                attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+            });
+            tiles.on('tileerror', () => { warning.hidden = false; });
+            tiles.addTo(map);
+        } else {
+            warning.hidden = false;
+        }
+        retry.onclick = () => {
+            if (!tiles) {
+                window.location.reload();
+                return;
+            }
+            warning.hidden = true;
+            tiles.redraw();
+        };
 
         const button = document.getElementById('confirm-btn');
         const modal = document.getElementById('final-modal');
@@ -265,14 +324,18 @@
             locked = true;
             const target = [data.correct_lat, data.correct_lon];
             const guess = [data.user_lat, data.user_lon];
-            if (marker) marker.remove();
-            L.marker(guess).addTo(map).bindTooltip('Ваш ответ');
-            L.circleMarker(target, {color: 'green', fillOpacity: 0.9}).addTo(map)
-                .bindTooltip('Верная точка');
-            L.polyline([guess, target], {color: 'red'}).addTo(map);
-            map.fitBounds([guess, target], {padding: [50, 50], maxZoom: 18});
+            try { sessionStorage.removeItem(draftKey); } catch {}
+            if (map) {
+                if (marker) marker.remove();
+                L.circleMarker(guess, {color:'#2454c9', radius:12, weight:4}).addTo(map)
+                    .bindTooltip('Ваш ответ');
+                L.circleMarker(target, {color:'#11623d', fillColor:'#47d598', radius:6, fillOpacity:1})
+                    .addTo(map).bindTooltip('Верная точка');
+                L.polyline([guess, target], {color:'#d43c43'}).addTo(map);
+                map.fitBounds([guess, target], {padding: [40, 40], maxZoom: 18});
+            }
             const panel = document.getElementById('round-result');
-            panel.textContent = 'Очки: ' + data.score + ' · Расстояние: ' + data.distance + ' км';
+            panel.textContent = 'За раунд: ' + data.score + ' · Расстояние: ' + data.distance + ' км';
             panel.classList.remove('hidden');
             document.getElementById('sum').textContent = data.total_score;
             document.getElementById('total-score').textContent = data.total_score;
@@ -282,6 +345,7 @@
             button.onclick = async () => {
                 if (data.is_last_round) {
                     modal.style.display = 'flex';
+                    document.getElementById('player-name').focus();
                     return;
                 }
                 button.disabled = true;
@@ -295,13 +359,22 @@
             };
         }
 
-        map.on('click', event => {
+        button.disabled = true;
+        function selectPoint(point) {
             if (locked) return;
             if (marker) marker.remove();
-            marker = L.marker(event.latlng).addTo(map);
+            marker = L.circleMarker(point, {radius:9, color:'#fff', fillColor:'#2454c9',
+                                            fillOpacity:1}).addTo(map);
             button.disabled = false;
-        });
-        button.disabled = true;
+            try { sessionStorage.setItem(draftKey, JSON.stringify(point)); } catch {}
+        }
+        if (map && !saved) {
+            map.on('click', event => selectPoint(event.latlng));
+            try {
+                const draft = JSON.parse(sessionStorage.getItem(draftKey));
+                if (draft) selectPoint(draft);
+            } catch {}
+        }
         button.onclick = async () => {
             if (!marker) return;
             locked = true;

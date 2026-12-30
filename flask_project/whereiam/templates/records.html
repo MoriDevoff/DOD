@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='mainpage/style.css') }}">
     <link href="https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
     <style>
+        .background-slider { position:fixed; transform:none }
         .records-container {
             z-index: 2;
             position: relative;
@@ -152,6 +153,15 @@
             th, td {
                 padding: 10px 8px;
             }
+        }
+        body.page-records { height:auto; justify-content:flex-start }
+        .records-layout { min-width:0 }
+        td.cell-name { overflow-wrap:anywhere; white-space:normal }
+        @media(max-width:700px) {
+            .records-layout { grid-template-columns:minmax(0,1fr) }
+            .records-container { width:100%; min-width:0; padding:8px }
+            .table-section { padding:6px }
+            th,td { font-size:clamp(.72rem,3.3vw,.94rem); padding:10px 4px; letter-spacing:0 }
         }
     </style>
 </head>

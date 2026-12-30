@@ -6,6 +6,15 @@
     <title>Авторы</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='mainpage/style.css') }}">
     <link href="https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
+    <style>
+        .background-slider { position:fixed; transform:none }
+        .authors-sources-modal__card { max-height:90dvh; overflow-y:auto }
+        .authors-sources-modal a { color:#bcd3ff }
+        @media(max-width:700px) {
+            .page-authors .institute-logo { display:none }
+            .authors-page { padding-bottom:110px }
+        }
+    </style>
 </head>
 <body class="page-authors">
     {% include '_institute_logo.html' %}
@@ -20,13 +29,13 @@
                 <h2>Команда разработчиков:</h2>
                 <p>BackEnd: Сурин Никита</p>
                 <p>FrontEnd: Захаров Владислав</p>
-                <p>Тестировкщик: Павленко Артур</p>
+                <p>Тестировщик: Павленко Артур</p>
             </div>
         </section>
 
         <section class="authors-card">
             <div class="authors-text">
-                <h2>Так же в работе над проектом принимали участие:</h2>
+                <h2>В проекте также участвовали</h2>
                 <p>Главный редактор/критик: Красноборов Евгений</p>
                 <p>Душа компании: Семёнов Кирилл</p>
             </div>
@@ -34,7 +43,7 @@
 
         <section class="authors-card">
             <div class="authors-text">
-                <h2>Научные руководитель:</h2>
+                <h2>Научные руководители</h2>
                 <p>Заведующий кафедры: Гостева Анна Александровна</p>
                 <p>Преподаватель по ГИС: Тамаровская Анастасия Николаевна</p>
             </div>
@@ -42,7 +51,7 @@
 
         <section class="authors-card">
             <div class="authors-text">
-                <h2>По всем вопросом пишите в Telegram: @MoriBTW</h2>
+                <h2>По всем вопросам пишите в Telegram: @MoriBTW</h2>
             </div>
         </section>
     </main>
@@ -53,7 +62,10 @@
         <div class="authors-sources-modal__card">
             <h2>Источники</h2>
             <p>Милые жабки, которых вы так любите ронять, были взяты из стикер пака Froggy в телеграмме, Автор - @acheloiys.</p>
-            <p></p>
+            <p>Карта — <a href="https://www.openstreetmap.org/copyright">© участники OpenStreetMap</a>.
+               Отображение карты — <a href="https://leafletjs.com/">Leaflet</a>.</p>
+            <p>Стартовые фотографии — <a href="https://github.com/MoriDevoff/DOD/tree/c95e048cfb5130716a883af6d47bca8d53fa3050/my_django_project/media">коллекция проекта DOD</a>.
+               Дополнительные фотографии загружают администраторы каталога.</p>
             <button id="authors-sources-close" class="mode-button authors-sources-modal__btn" type="button">Закрыть</button>
         </div>
     </div>

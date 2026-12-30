@@ -59,7 +59,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const lon = document.getElementById('longitude');
     const map = L.map('map');
     const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
+        maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
     }).addTo(map);
     hint.textContent = 'Нажмите на карту или перетащите метку. Контур показывает границы режима.';
     tiles.on('tileerror', () => {

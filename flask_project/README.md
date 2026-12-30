@@ -35,6 +35,10 @@ $python = "$env:LOCALAPPDATA\WhereIAm\venv\Scripts\python.exe"
 
 Для проверки игры, миграций и панели выполните `python -m unittest -v test_migration test_catalog test_game test_leaderboard test_players`.
 
+## Проверка интерфейса
+
+Для дополнительного теста нужны Chrome, интернет и Playwright. В активном окружении выполните `python -m pip install playwright`, затем `python browser_check.py`. Тест поднимает локальный сервер на свободном порту и создаёт временную базу. Он проходит оба режима на экранах 390×844 и 1440×900, проверяет сохранение рейтинга, отказ карты, повторную загрузку и ручной ввод координат в каталоге.
+
 ## Данные и перенос
 
 По умолчанию каталог данных — `%LOCALAPPDATA%\WhereIAm\data`. В нём лежат `whereiam.sqlite3`, фотографии в `media` и локальный ключ `session.key`. Для пробного запуска задайте переменную `WHEREIAM_DATA` с путём к отдельному пустому каталогу.

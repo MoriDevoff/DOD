@@ -7,9 +7,19 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='mainpage/style.css') }}">
     <link href="https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
     <style>
+        .background-slider { position:fixed; transform:none }
         .profile-bar { margin:16px auto; color:#fff; font-size:1.15rem; overflow-wrap:anywhere }
         .profile-bar a,.profile-bar button { padding:8px; color:white; background:none; border:0;
             text-decoration:underline; text-underline-offset:4px; cursor:pointer; font:inherit }
+        body.page-home { height:auto; overflow-y:auto; justify-content:flex-start }
+        .page-home .home-extra-buttons { gap:14px; margin-top:14px }
+        .page-home .home-cubes { margin-bottom:30px }
+        @media(max-width:600px), (max-height:820px) {
+            body.page-home .play-button, body.page-home .home-extra-button {
+                font-size:1.15rem; min-height:54px; padding:12px; max-width:94%
+            }
+            body.page-home h1 { margin-bottom:22px; font-size:clamp(1.6rem,6vw,2.1rem) }
+        }
     </style>
 </head>
 <body class="page-home">

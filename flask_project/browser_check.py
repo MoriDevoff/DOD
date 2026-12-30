@@ -1,0 +1,157 @@
+"""Optional browser regression checks. Uses installed Chrome and a temporary SQLite database."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+
+from flask_migrate import upgrade
+from playwright.sync_api import sync_playwright
+from werkzeug.security import generate_password_hash
+from werkzeug.serving import make_server
+
+from whereiam import create_app
+from whereiam.legacy import seed_if_empty
+from whereiam.models import Account
+from whereiam.storage import db
+
+
+def check_game(page, base, mode, player):
+    dialogs = []
+    errors = []
+
+    def accept(dialog):
+        dialogs.append(dialog.message)
+        dialog.accept()
+
+    def fits():
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), page.url
+
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("dialog", accept)
+    page.goto(base, wait_until="domcontentloaded")
+    fits()
+    if player:
+        page.click('a[href="/player/register"]')
+        page.fill("[name=username]", "Profile")
+        page.fill("[name=password]", "testing-only")
+        page.fill("[name=repeat]", "testing-only")
+        page.click("form button")
+        page.wait_for_url(base + "/")
+    page.click('a[href="/play/"]')
+    fits()
+    page.click(f'a[href="/play/start/{mode}/"]')
+    page.wait_for_url(base + f"/play/{mode}/")
+    seen = set()
+    for number in range(1, 6):
+        page.locator(".leaflet-tile-loaded").first.wait_for()
+        fits()
+        photo = page.locator(".photo-section img")
+        assert photo.evaluate("el => el.naturalWidth > 0")
+        src = photo.get_attribute("src")
+        assert src not in seen
+        seen.add(src)
+        page.locator("#map").click(position={"x": 145, "y": 153})
+        page.click("#confirm-btn")
+        page.locator("#round-result:not(.hidden)").wait_for()
+        assert page.locator(".leaflet-overlay-pane path").count() == 3
+        if number < 5:
+            with page.expect_navigation(wait_until="domcontentloaded"):
+                page.click("#confirm-btn")
+    page.click("#confirm-btn")
+    if player:
+        assert page.input_value("#player-name") == "Profile"
+    else:
+        page.fill("#player-name", "Guest")
+    page.click("#submit-name")
+    page.wait_for_url(base + "/play/records/")
+    fits()
+    name = "Profile" if player else "Guest"
+    assert page.locator(".cell-name").filter(has_text=name).count() == 1
+    assert len(dialogs) == 1 and dialogs[0].endswith("1"), dialogs
+    for path in ["/play/how-to-play/", "/authors/"]:
+        page.goto(base + path, wait_until="domcontentloaded")
+        fits()
+        if path == "/authors/":
+            page.click("#authors-sources-btn")
+            page.locator("#authors-sources-modal a").first.wait_for()
+            page.click("#authors-sources-close")
+        page.click(".howto-back-btn")
+        page.wait_for_url(base + "/")
+    assert not errors, errors
+    print(mode, page.viewport_size, "OK")
+
+
+def check_outage(page, base, data):
+    page.route("https://tile.openstreetmap.org/**", lambda route: route.abort())
+    page.goto(base + "/play/start/sfu/", wait_until="domcontentloaded")
+    page.locator("#retry-map").wait_for()
+    photo = page.locator(".photo-section img")
+    source = photo.get_attribute("src")
+    page.unroute("https://tile.openstreetmap.org/**")
+    page.click("#retry-map")
+    page.locator(".leaflet-tile-loaded").first.wait_for()
+    assert photo.get_attribute("src") == source
+    page.locator("#map").click(position={"x": 120, "y": 138})
+    page.reload(wait_until="domcontentloaded")
+    assert page.locator("#confirm-btn").is_enabled()
+    page.click("#confirm-btn")
+    page.locator("#round-result:not(.hidden)").wait_for()
+    total = page.locator("#sum").inner_text()
+    page.route("**/leaflet.js", lambda route: route.abort())
+    page.reload(wait_until="domcontentloaded")
+    page.locator("#retry-map").wait_for()
+    assert page.locator("#sum").inner_text() == total
+    assert page.locator("#round-result").is_visible()
+    page.unroute("**/leaflet.js")
+    page.click("#retry-map")
+    page.locator(".leaflet-overlay-pane path").first.wait_for()
+    assert page.locator(".leaflet-overlay-pane path").count() == 3
+    assert photo.get_attribute("src") == source
+    assert page.locator("#sum").inner_text() == total
+    page.route("**/leaflet.js", lambda route: route.abort())
+    page.goto(base + "/admin/login")
+    page.fill("input[name=username]", "fixture")
+    page.fill("input[name=password]", "fixture-only")
+    page.locator("form button").click()
+    page.goto(base + "/admin/new")
+    assert page.locator("#map").is_hidden()
+    page.select_option("#mode", "sfu")
+    page.fill("#latitude", "56.005")
+    page.fill("#longitude", "92.78")
+    page.set_input_files("input[type=file]", next((data / "media/photos").glob("*.jpg")))
+    page.locator("form.editor button").click()
+    page.wait_for_url(base + "/admin/")
+    print("Map recovery and manual input OK")
+
+
+def run(data):
+    app = create_app(data)
+    with app.app_context():
+        upgrade()
+        seed_if_empty()
+        db.session.add(Account(username="fixture", role="admin",
+                               password_hash=generate_password_hash("fixture-only")))
+        db.session.commit()
+    with make_server("127.0.0.1", 0, app, threaded=True) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        try:
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(channel="chrome", headless=True)
+                for width, height, mode in [(390, 844, "sfu"), (1440, 900, "kras")]:
+                    page = browser.new_page(viewport={"width": width, "height": height})
+                    check_game(page, base, mode, player=mode == "kras")
+                    page.close()
+                page = browser.new_page(viewport={"width": 390, "height": 844})
+                check_outage(page, base, data)
+                browser.close()
+        finally:
+            server.shutdown()
+            thread.join()
+            with app.app_context():
+                db.engine.dispose()
+
+
+if __name__ == "__main__":
+    with TemporaryDirectory() as folder:
+        run(Path(folder))
