@@ -19,6 +19,8 @@ class FinishedGameCase(SessionCase):
             if n < 5:
                 self.assertEqual(self.send(n, next_round=1).status_code, 200)
 
+        self.assertEqual(self.send(5, finish_round=1).status_code, 200)
+
     def save(self, name):
         return self.send(5, submit_name=1, name=name)
 
@@ -68,7 +70,10 @@ class GuestTests(FinishedGameCase):
             self.assertEqual(Record.query.count(), 0)
             self.assertEqual(self.current().total_score, 25000)
         first = self.save("Первый").get_json()
-        self.assertEqual(self.save("Другое имя").get_json(), first)
+        repeated = self.save("Другое имя").get_json()
+        self.assertTrue(repeated.pop("previous"))
+        self.assertFalse(first.pop("previous"))
+        self.assertEqual(repeated, first)
         self.finish()
         self.assertEqual(self.save("Второй").get_json()["position"], 2)
         with self.app.app_context():

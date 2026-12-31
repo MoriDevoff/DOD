@@ -1,5 +1,3 @@
-from datetime import datetime, timezone
-
 from .models import Account, Record
 from .names import name_key
 from .storage import db
@@ -31,10 +29,11 @@ class Leaderboard:
 
     @staticmethod
     def save(game, name, player=None):
-        if (game.state != "COMPLETED" or not game.rounds
+        if (game.state != "COMPLETED" or not game.rounds or len(game.rounds) != game.round_limit
                 or any(turn.result is None for turn in game.rounds)):
             raise ValueError("Сначала завершите игру.")
         if game.record:
+            db.session.commit()
             return game.record
 
         key = None
@@ -48,9 +47,7 @@ class Leaderboard:
             if (Record.query.filter_by(mode=game.mode, guest_key=key).first()
                     or Account.query.filter_by(player_key=key).first()):
                 raise ValueError("Имя уже занято. Выберите другое.")
-        record = Record(game=game, mode=game.mode, score=game.total_score,
-                        account=player, name=name, guest_key=key,
-                        saved_at=datetime.now(timezone.utc))
+        record = Record.create(game, name, key, player)
         db.session.add(record)
-        db.session.flush()
+        db.session.commit()
         return record

@@ -46,6 +46,9 @@ def sign_in(account):
     account.expires_at = now() + timedelta(hours=8)
     db.session.commit()
     session.update(player_token=token, player_csrf=token_hex(24))
+    mode = request.args.get("mode")
+    if mode in ("sfu", "kras") and session.get(mode):
+        return redirect(url_for("web.round_page", mode=mode))
     return redirect(url_for("web.home"))
 
 

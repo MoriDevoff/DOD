@@ -1,42 +1,16 @@
-# Python
 __pycache__/
 *.py[cod]
-*$py.class
-*.so
-.Python
-venv/
 .venv/
-env/
-
-# Django (локальная БД — создаётся при первом запуске)
-my_django_project/db.sqlite3
-my_django_project/db.sqlite3-journal
-my_django_project/staticfiles/
-*.log
-launcher_error.log
-release/launcher_error.log
-local_settings.py
-
-# PyInstaller (промежуточные файлы сборки)
-my_django_project/build/
-my_django_project/dist/
-
-# Архивы релиза (exe в git хранится: release/WhereIAm.exe)
-release/*.zip
-
-# Секреты
+venv/
 .env
 .env.*
-
-# IDE / OS
 .idea/
 .vscode/
-*.swp
-*~
+*.log
+*.sqlite3*
+!flask_project/seed/locations.sqlite3
+session.key
+build/
+dist/
 Thumbs.db
 Desktop.ini
-
-# В git ДОЛЖНЫ быть:
-#   release/WhereIAm.exe
-#   my_django_project/media/
-#   my_django_project/static/

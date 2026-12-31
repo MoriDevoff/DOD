@@ -1,5 +1,7 @@
+from datetime import datetime, timezone
 from uuid import uuid4
 
+from .modes import MODES, GeoPoint, PhotoFormat, SessionState
 from .storage import db
 
 
@@ -18,12 +20,36 @@ class Account(db.Model):
 
 
 class PhotoAsset(db.Model):
+    size_bytes = db.Column(db.Integer)
+
+    def validate(self, max_bytes):
+        return self.format in tuple(PhotoFormat) and 0 < self.size_bytes <= max_bytes
+
     id = db.Column(db.Integer, primary_key=True)
     path = db.Column(db.String, unique=True, nullable=False)
     format = db.Column(db.Enum("JPEG", "PNG", create_constraint=True), nullable=False)
 
 
 class Location(db.Model):
+    label = db.Column(db.String(160))
+
+    @classmethod
+    def create(cls, data):
+        item = cls()
+        item.update(data)
+        return item
+
+    def update(self, data):
+        self.mode = data.mode.code.value
+        self.latitude, self.longitude = data.point.latitude, data.point.longitude
+        self.label = data.label
+        if data.photo and self.photo != data.photo:
+            self.photo = data.photo
+            self.versions.append(LocationPhoto(photo=data.photo))
+
+    def deactivate(self):
+        self.active = False
+
     id = db.Column(db.Integer, primary_key=True)
     mode = db.Column(db.String, nullable=False)
     legacy_id = db.Column(db.Integer)
@@ -48,13 +74,66 @@ class LocationPhoto(db.Model):
 
 
 class MovedSource(db.Model):
-    """Keep the original Django key when a location changes mode."""
+    """Keep the original seed key when a location changes mode."""
     mode = db.Column(db.String, primary_key=True)
     legacy_id = db.Column(db.Integer, primary_key=True)
     location_id = db.Column(db.ForeignKey("location.id"), unique=True, nullable=False)
 
 
 class GameSession(db.Model):
+    round_limit = db.Column(db.Integer, nullable=False)
+
+    @classmethod
+    def start(cls, mode):
+        session = cls(mode=mode.code.value, round_limit=mode.rounds,
+                      state=SessionState.ACTIVE.value, total_score=0, current=0)
+        session.next_round()
+        db.session.add(session)
+        return session
+
+    def next_round(self):
+        from random import choice
+        from .catalog import LocationCatalog
+
+        if self.state != SessionState.ACTIVE or self.current >= self.round_limit:
+            raise ValueError("Игра завершена.")
+        if self.current:
+            self.finish_round()
+        choices = LocationCatalog.available(self.mode, self.rounds)
+        if len(choices) < self.round_limit - self.current:
+            if self.current:
+                self.cancel()
+                return
+            raise ValueError(
+                f"В режиме «{MODES[self.mode].title}» недостаточно локаций с доступными фото "
+                f"({len(choices)} из {self.round_limit}). Выберите другой режим или попробуйте позже."
+            )
+        item = choice(choices)
+        self.current += 1
+        turn = Round(number=self.current, location=item, photo=item.photo,
+                     target_lat=item.latitude, target_lon=item.longitude)
+        self.rounds.append(turn)
+        return turn
+
+    def confirm_round(self, point):
+        if self.state == SessionState.CANCELLED:
+            raise ValueError("Игра остановлена.")
+        turn = self.rounds[-1]
+        if not turn.confirmed:
+            turn.result = turn.evaluate(point)
+            self.total_score += turn.result.score
+        return turn.result
+
+    def finish_round(self):
+        if self.state == SessionState.CANCELLED or not self.rounds[-1].confirmed:
+            raise ValueError("Сначала подтвердите ответ в текущем раунде.")
+        if self.current == self.round_limit:
+            self.state = SessionState.COMPLETED.value
+
+    def cancel(self):
+        if self.state == SessionState.ACTIVE:
+            self.state = SessionState.CANCELLED.value
+
     id = db.Column(db.String(32), primary_key=True, default=new_id)
     mode = db.Column(db.String, nullable=False)
     state = db.Column(db.Enum("ACTIVE", "COMPLETED", "CANCELLED", create_constraint=True),
@@ -67,6 +146,15 @@ class GameSession(db.Model):
 
 
 class Round(db.Model):
+    @property
+    def confirmed(self):
+        return self.result is not None
+
+    def evaluate(self, guess):
+        distance = GeoPoint(self.target_lat, self.target_lon).distance_to(guess)
+        return RoundResult(guess_lat=guess.latitude, guess_lon=guess.longitude,
+                           distance_km=distance / 1000, score=MODES[self.game.mode].score(distance))
+
     id = db.Column(db.Integer, primary_key=True)
     session_id = db.Column(db.ForeignKey("game_session.id"), nullable=False)
     game = db.relationship(GameSession, back_populates="rounds")
@@ -94,6 +182,12 @@ class RoundResult(db.Model):
 
 
 class Record(db.Model):
+    @classmethod
+    def create(cls, session, name, key, player):
+        return cls(game=session, mode=session.mode, name=name, guest_key=key,
+                   account=player, score=sum(t.result.score for t in session.rounds),
+                   saved_at=datetime.now(timezone.utc))
+
     id = db.Column(db.Integer, primary_key=True)
     session_id = db.Column(db.ForeignKey("game_session.id"), unique=True)
     game = db.relationship(GameSession, back_populates="record")

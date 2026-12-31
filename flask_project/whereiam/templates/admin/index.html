@@ -5,7 +5,7 @@
   <a class="button" href="{{ url_for('admin.edit') }}">Добавить локацию</a>
 </div>
 <form class="panel filters" method="get">
-  <label>Поиск<input type="search" name="q" value="{{ query }}" placeholder="Номер, координаты или путь фото"></label>
+  <label>Поиск<input type="search" name="q" value="{{ query }}" placeholder="Описание, номер, координаты или фото"></label>
   <label>Режим<select name="mode">
     <option value="">Все режимы</option>
     {% for code, cfg in modes.items() %}
@@ -25,6 +25,7 @@
   <article>
     <img loading="lazy" src="{{ url_for('web.photo', asset_id=item.photo_id) }}" alt="Локация № {{ item.id }}">
     <div class="body">
+      {% if item.label %}<p>{{ item.label }}</p>{% endif %}
       <h2>{{ modes[item.mode].title }} · № {{ item.id }}</h2>
       <p class="note">{{ '%.6f, %.6f'|format(item.latitude,item.longitude) }}</p>
       <div class="row">

@@ -6,7 +6,8 @@ from flask import (
 )
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import game
+from .modes import MODES, GeoPoint
+from .photos import readable
 from .leaderboard import Leaderboard
 from .models import GameSession, PhotoAsset
 from .players import current_player
@@ -50,7 +51,7 @@ def photo(asset_id):
 
 
 def current_game(mode):
-    if mode not in game.MODES:
+    if mode not in MODES:
         abort(404)
     identifier = session.get(mode)
     return db.session.get(GameSession, identifier) if identifier else None
@@ -59,7 +60,9 @@ def current_game(mode):
 @web.get("/play/reset/<mode>/")
 def reset_game(mode):
     db.session.execute(db.text("BEGIN IMMEDIATE"))
-    game.cancel(current_game(mode))
+    previous = current_game(mode)
+    if previous:
+        previous.cancel()
     db.session.commit()
     session.pop(mode, None)
     return redirect(url_for("web.home"))
@@ -70,11 +73,12 @@ def start_game(mode):
     db.session.execute(db.text("BEGIN IMMEDIATE"))
     previous = current_game(mode)
     try:
-        active = game.start(mode)
+        active = GameSession.start(MODES[mode])
     except ValueError as error:
         db.session.rollback()
         return render_template("play.html", error=str(error)), 409
-    game.cancel(previous)
+    if previous:
+        previous.cancel()
     db.session.commit()
     session[mode] = active.id
     return redirect(url_for("web.round_page", mode=mode))
@@ -87,11 +91,11 @@ def result_data(turn):
     return dict(score=result.score, distance=round(result.distance_km, 2),
                 user_lat=result.guess_lat, user_lon=result.guess_lon,
                 correct_lat=turn.target_lat, correct_lon=turn.target_lon,
-                total_score=total, is_last_round=turn.number == len(turn.game.rounds))
+                total_score=total, is_last_round=turn.number == turn.game.round_limit)
 
 
 def stop_message(active):
-    return (f"Игра «{game.MODES[active.mode].title}» остановлена. Недостаточно доступных "
+    return (f"Игра «{MODES[active.mode].title}» остановлена. Недостаточно доступных "
             f"заданий. Сохранено очков: {active.total_score}. Выберите режим для новой игры.")
 
 
@@ -101,21 +105,21 @@ def round_page(mode):
     if not active:
         return redirect(url_for("web.play"))
     turn = active.rounds[active.current - 1]
-    if active.state == "ACTIVE" and not turn.result and not game.readable(turn.photo):
+    if active.state == "ACTIVE" and not turn.result and not readable(turn.photo):
         # A file disappeared. Recheck after locking so a concurrent answer wins.
         db.session.rollback()
         db.session.execute(db.text("BEGIN IMMEDIATE"))
         active = current_game(mode)
         turn = active.rounds[active.current - 1]
-        if not turn.result and not game.readable(turn.photo):
-            game.cancel(active)
+        if not turn.result and not readable(turn.photo):
+            active.cancel()
         db.session.commit()
     if active.state == "CANCELLED":
         return render_template("play.html", error=stop_message(active)), 409
     return render_template(
-        "round.html", mode=mode, config_mode=game.MODES[mode], player=current_player(),
+        "round.html", mode=mode, config_mode=MODES[mode], player=current_player(),
         csrf_token=session.setdefault("csrf", token_hex(24)), game_token=active.id,
-        current_round=active.current, total_rounds=len(active.rounds),
+        current_round=active.current, total_rounds=active.round_limit,
         total=active.total_score, saved=result_data(turn) if turn.result else None,
         photo_url=url_for("web.photo", asset_id=turn.photo_id),
     )
@@ -133,21 +137,30 @@ def submit_round(active):
     if number != active.current:
         raise ValueError("Раунд изменился. Обновите страницу.")
     if "confirm_guess" in request.form:
-        if not game.readable(turn.photo):
-            game.cancel(active)
+        if not readable(turn.photo):
+            active.cancel()
             return {}
         lat = request.form.get("lat", type=float)
         lon = request.form.get("lon", type=float)
         if lat is None or lon is None:
             raise ValueError("Укажите координаты точки.")
-        game.confirm(active, lat, lon)
+        active.confirm_round(GeoPoint(lat, lon))
         return result_data(turn)
+    if "finish_round" in request.form:
+        active.finish_round()
+        return {}
     if "next_round" in request.form:
-        game.advance(active)
+        active.next_round()
         return {}
     if "submit_name" in request.form:
-        record = Leaderboard.save(active, request.form.get("name", ""), current_player())
-        return dict(position=Leaderboard.rank(record))
+        previous = active.record is not None
+        name = request.form.get("name", "")
+        if "anonymous" in request.form:
+            name = "Гость-" + active.id[:12]
+        record = Leaderboard.save(active, name, current_player())
+        return dict(position=Leaderboard.rank(record), previous=previous, name=record.name,
+                    mode=MODES[record.mode].title, score=record.score,
+                    saved_at=record.saved_at.isoformat() + "Z")
     abort(400)
 
 
@@ -163,6 +176,9 @@ def submit(mode):
         active = current_game(mode)
         if not active or request.form.get("game") != active.id:
             raise ValueError("Сессия устарела. Обновите страницу.")
+        number = request.form.get("round", type=int)
+        repeated = ("confirm_guess" in request.form and number and 1 <= number <= active.current
+                    and active.rounds[number - 1].confirmed)
         reply = submit_round(active)
         if active.state == "CANCELLED" and not reply:
             message = stop_message(active)
@@ -170,8 +186,10 @@ def submit(mode):
             db.session.commit()
             return dict(success=False, stopped=True, error=message, total_score=total), 409
         reply.setdefault("total_score", active.total_score)
-        db.session.commit()
-        return dict(success=True, **reply)
+        if "position" not in reply:
+            db.session.commit()
+        headers = {"X-Round-Replay": "1"} if repeated else {}
+        return dict(success=True, **reply), 200, headers
     except ValueError as error:
         db.session.rollback()
         return dict(success=False, error=str(error)), 400

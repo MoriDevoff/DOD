@@ -2,6 +2,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
+from time import perf_counter
 
 from flask_migrate import upgrade
 from playwright.sync_api import sync_playwright
@@ -9,7 +10,7 @@ from werkzeug.security import generate_password_hash
 from werkzeug.serving import make_server
 
 from whereiam import create_app
-from whereiam.legacy import seed_if_empty
+from whereiam.seed import seed_if_empty
 from whereiam.models import Account
 from whereiam.storage import db
 
@@ -17,6 +18,14 @@ from whereiam.storage import db
 def check_game(page, base, mode, player):
     dialogs = []
     errors = []
+    resources = {}
+
+    def measure(request):
+        if request.url.startswith("https://"):
+            host = request.url.split("/")[2]
+            resources[host] = max(resources.get(host, 0), request.timing["responseEnd"])
+
+    page.on("requestfinished", measure)
 
     def accept(dialog):
         dialogs.append(dialog.message)
@@ -41,6 +50,7 @@ def check_game(page, base, mode, player):
     page.click(f'a[href="/play/start/{mode}/"]')
     page.wait_for_url(base + f"/play/{mode}/")
     seen = set()
+    timings = []
     for number in range(1, 6):
         page.locator(".leaflet-tile-loaded").first.wait_for()
         fits()
@@ -54,19 +64,27 @@ def check_game(page, base, mode, player):
         page.locator("#round-result:not(.hidden)").wait_for()
         assert page.locator(".leaflet-overlay-pane path").count() == 3
         if number < 5:
+            started = perf_counter()
             with page.expect_navigation(wait_until="domcontentloaded"):
                 page.click("#confirm-btn")
+            page.locator(".photo-section img").wait_for()
+            timings.append(perf_counter() - started)
+    print("Next button including browser", timings)
+    print("External resources (ms)", resources)
     page.click("#confirm-btn")
     if player:
         assert page.input_value("#player-name") == "Profile"
     else:
         page.fill("#player-name", "Guest")
     page.click("#submit-name")
+    page.locator("#confirmation").wait_for()
+    assert page.inner_text("#confirmation").endswith("Место: 1")
+    page.click('#receipt a[href="/play/records/"]')
     page.wait_for_url(base + "/play/records/")
     fits()
     name = "Profile" if player else "Guest"
     assert page.locator(".cell-name").filter(has_text=name).count() == 1
-    assert len(dialogs) == 1 and dialogs[0].endswith("1"), dialogs
+    assert not dialogs, dialogs
     for path in ["/play/how-to-play/", "/authors/"]:
         page.goto(base + path, wait_until="domcontentloaded")
         fits()
@@ -120,7 +138,13 @@ def check_outage(page, base, data):
     page.set_input_files("input[type=file]", next((data / "media/photos").glob("*.jpg")))
     page.locator("form.editor button").click()
     page.wait_for_url(base + "/admin/")
-    print("Map recovery and manual input OK")
+    page.unroute("**/leaflet.js")
+    page.goto(base + "/admin/new")
+    page.locator(".leaflet-tile-loaded").first.wait_for()
+    page.locator("#map").click()
+    assert page.input_value("#latitude") and page.input_value("#longitude")
+    page.locator(".leaflet-marker-icon").wait_for()
+    print("Map recovery, manual input and catalog marker OK")
 
 
 def run(data):
@@ -138,6 +162,7 @@ def run(data):
         try:
             with sync_playwright() as pw:
                 browser = pw.chromium.launch(channel="chrome", headless=True)
+                print("Chrome", browser.version)
                 for width, height, mode in [(390, 844, "sfu"), (1440, 900, "kras")]:
                     page = browser.new_page(viewport={"width": width, "height": height})
                     check_game(page, base, mode, player=mode == "kras")
@@ -153,5 +178,7 @@ def run(data):
 
 
 if __name__ == "__main__":
+    started = perf_counter()
     with TemporaryDirectory() as folder:
         run(Path(folder))
+    print("Elapsed seconds", perf_counter() - started)

@@ -10,9 +10,10 @@ from PIL import Image
 from sqlalchemy.exc import OperationalError
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from whereiam import create_app, game
+from whereiam import create_app
+from whereiam.modes import MODES, GeoPoint
 from whereiam.admin import now
-from whereiam.catalog import available
+from whereiam.catalog import LocationCatalog
 from whereiam.models import Account, GameSession, Location, PhotoAsset
 from whereiam.storage import db
 
@@ -142,7 +143,7 @@ class CatalogTests(TestCase):
         for i in range(5):
             self.assertEqual(self.publish(photo=photo("JPEG", (i * 40, 0, 0))).status_code, 302)
         with self.app.app_context():
-            session = game.start("sfu")
+            session = GameSession.start(MODES["sfu"])
             db.session.commit()
             turn = session.rounds[0]
             key, old = turn.location_id, turn.photo_id
@@ -156,7 +157,7 @@ class CatalogTests(TestCase):
             item = db.session.get(Location, key)
             self.assertFalse(item.active)
             self.assertEqual(len(item.versions), 2)
-            self.assertEqual(len(available("sfu")), 4)
+            self.assertEqual(len(LocationCatalog.available("sfu")), 4)
             session = GameSession.query.one()
             self.assertEqual(session.rounds[0].photo_id, old)
-            self.assertEqual(game.confirm(session, 56.005, 92.79).score, 5000)
+            self.assertEqual(session.confirm_round(GeoPoint(56.005, 92.79)).score, 5000)

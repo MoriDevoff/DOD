@@ -7,7 +7,7 @@ from flask import (
     Blueprint, abort, current_app, flash, g, redirect, render_template, request, session, url_for,
 )
 from flask.cli import with_appcontext
-from flask_migrate import upgrade
+from whereiam.maintenance import update_database
 from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -32,7 +32,7 @@ def create_admin(username, password):
     username = username.strip()
     if not 1 <= len(username) <= 80 or len(password) < 8:
         raise click.ClickException("Укажите имя до 80 символов и пароль от 8 символов.")
-    upgrade()
+    update_database()
     if Account.query.filter_by(username=username).first():
         raise click.ClickException("Имя уже занято.")
     db.session.add(Account(username=username, password_hash=generate_password_hash(password),
@@ -108,7 +108,7 @@ def index():
     mode = request.args.get("mode", "")
     query = request.args.get("q", "").strip()
     order = request.args.get("sort", "newest")
-    rows = catalog.find(mode, query, order)
+    rows = catalog.LocationCatalog.find(mode, query, order)
     return render_template("admin/index.html", rows=rows, mode=mode, query=query,
                            order=order, sorts=catalog.SORTS)
 
@@ -121,7 +121,7 @@ def active_location(location_id):
 @admin.route("/<int:location_id>/edit", methods=["GET", "POST"])
 def edit(location_id=None):
     item = active_location(location_id) if location_id is not None else None
-    values = dict(mode=item.mode, latitude=item.latitude, longitude=item.longitude) if item else {}
+    values = dict(mode=item.mode, label=item.label or "", latitude=item.latitude, longitude=item.longitude) if item else {}
     errors = {}
     if request.method == "POST":
         values = request.form
@@ -143,8 +143,7 @@ def remove(location_id):
     if request.method == "POST":
         if request.form.get("confirm") != "yes":
             abort(400)
-        item.active = False
-        db.session.commit()
+        catalog.LocationCatalog.remove(item)
         flash("Локация исключена из новых игр.")
         return redirect(url_for("admin.index"))
     return render_template("admin/remove.html", item=item)

@@ -1,7 +1,5 @@
-import sqlite3
 import tempfile
 import unittest
-from contextlib import closing
 from io import BytesIO
 from pathlib import Path
 
@@ -9,9 +7,9 @@ from flask_migrate import upgrade
 from PIL import Image
 from sqlalchemy.exc import IntegrityError
 
-from whereiam import DJANGO, create_app
+from whereiam import SEED, create_app
 from whereiam.catalog import publish
-from whereiam.legacy import import_data, read_fixture, read_snapshot, seed_if_empty
+from whereiam.seed import import_data, read_seed, seed_if_empty
 from whereiam.models import GameSession, Location, PhotoAsset, Record
 from whereiam.storage import db
 
@@ -28,13 +26,13 @@ class MigrationTests(unittest.TestCase):
         self.addCleanup(db.engine.dispose)
         self.addCleanup(db.session.remove)
         upgrade()
-        self.media = DJANGO / "media"
-        self.fixture = DJANGO / "mainpage/fixtures/initial_locations.json"
+        self.media = SEED / "media"
+        self.fixture = SEED / "locations.sqlite3"
 
     def test_clean_install_and_retry(self):
-        self.assertEqual(seed_if_empty(self.root / "absent.sqlite3")["location"], 51)
+        self.assertEqual(seed_if_empty()["location"], 51)
         self.assertIsNone(seed_if_empty())
-        self.assertEqual(import_data(read_fixture(self.fixture), self.media)["location"], 0)
+        self.assertEqual(import_data(read_seed(self.fixture), self.media)["location"], 0)
         for mode, count in (("sfu", 30), ("kras", 21)):
             self.assertEqual(Location.query.filter_by(mode=mode).count(), count)
         for location in Location.query.all():
@@ -46,7 +44,7 @@ class MigrationTests(unittest.TestCase):
                     self.assertIn(image.format, {"JPEG", "PNG"})
 
     def test_changed_mode_survives_reimport(self):
-        rows = list(read_fixture(self.fixture))
+        rows = list(read_seed(self.fixture))
         import_data(rows, self.media)
         item = Location.query.filter_by(mode="sfu").first()
         key = item.id
@@ -58,28 +56,9 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(moved.mode, "kras")
         self.assertEqual(len(moved.versions), 1)
 
-    def test_legacy_records_and_rollback(self):
-        source = self.root / "copy.sqlite3"
-        with closing(sqlite3.connect(source)) as conn:
-            for mode in ("sfu", "kras"):
-                conn.execute(f"CREATE TABLE mainpage_{mode}location "
-                             "(id INTEGER, photo TEXT, latitude REAL, longitude REAL)")
-                conn.execute(f"CREATE TABLE mainpage_{mode}record "
-                             "(id INTEGER, name TEXT, score INTEGER)")
-                conn.execute(f"INSERT INTO mainpage_{mode}record VALUES (1, 'Player', 123)")
-            conn.commit()
-        original = source.read_bytes()
-        self.assertEqual(import_data(read_snapshot(source), self.media)["record"], 2)
-        self.assertEqual(import_data(read_snapshot(source), self.media)["record"], 0)
-        self.assertEqual(source.read_bytes(), original)
-        self.assertEqual({row.mode for row in Record.query.all()}, {"sfu", "kras"})
-        for row in Record.query.all():
-            self.assertEqual((row.name, row.score, row.legacy_id), ("Player", 123, 1))
-            self.assertIsNone(row.saved_at)
-            self.assertIsNone(row.session_id)
-        db.session.remove()
-        rows = list(read_fixture(self.fixture))
-        rows[1][2]["photo"] = "missing.jpg"
+    def test_rollback_on_missing_photo(self):
+        rows = list(read_seed(self.fixture))
+        rows[1]["photo"] = "missing.jpg"
         with self.assertRaises(FileNotFoundError):
             import_data(rows, self.media)
         self.assertEqual(Location.query.count(), 0)
@@ -87,7 +66,7 @@ class MigrationTests(unittest.TestCase):
         self.assertFalse(any((self.root / "data/media/photos").iterdir()))
 
     def test_round_and_record_constraints(self):
-        import_data(read_fixture(self.fixture), self.media)
+        import_data(read_seed(self.fixture), self.media)
         for page in ["/", "/authors/", "/play/", "/play/how-to-play/", "/play/records/"]:
             self.assertEqual(self.client.get(page).status_code, 200)
         for mode in ("sfu", "kras"):
@@ -96,11 +75,12 @@ class MigrationTests(unittest.TestCase):
             with self.client.session_transaction() as browser:
                 game_id = browser[mode]
                 token = browser["csrf"]
-            game = db.session.get(GameSession, game_id)
-            guesses = [(turn.target_lat, turn.target_lon) for turn in game.rounds]
-            self.assertEqual(len(guesses), 5)
-            db.session.remove()
-            for number, (lat, lon) in enumerate(guesses, 1):
+            for number in range(1, 6):
+                game = db.session.get(GameSession, game_id)
+                self.assertEqual(len(game.rounds), number)
+                lat, lon = game.rounds[-1].target_lat, game.rounds[-1].target_lon
+                db.session.remove()
+
                 def submit(**fields):
                     return self.client.post(
                         f"/play/{mode}/", headers={"X-CSRFToken": token},
@@ -114,6 +94,7 @@ class MigrationTests(unittest.TestCase):
                 db.session.remove()
                 if number < 5:
                     self.assertTrue(submit(next_round=1)["success"])
+            self.assertTrue(submit(finish_round=1)["success"])
             self.assertEqual(submit(submit_name=1, name="Player")["position"], 1)
             self.assertEqual(submit(submit_name=1, name="Player")["position"], 1)
             self.assertEqual(Record.query.filter_by(session_id=game_id).count(), 1)

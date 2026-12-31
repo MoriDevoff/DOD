@@ -12,8 +12,9 @@ from PIL import Image
 from sqlalchemy.exc import OperationalError
 from werkzeug.datastructures import FileStorage
 
-from whereiam import create_app, game
-from whereiam.catalog import publish
+from whereiam import create_app
+from whereiam.modes import MODES, GeoPoint
+from whereiam.catalog import LocationCatalog, publish
 from whereiam.models import GameSession, Location, RoundResult
 from whereiam.storage import db
 
@@ -35,7 +36,7 @@ class SessionCase(TestCase):
         with self.app.app_context():
             upgrade()
             self.addCleanup(db.engine.dispose)
-            for mode in game.MODES:
+            for mode in MODES:
                 for i in range(6):
                     self.add(mode, i)
 
@@ -68,29 +69,29 @@ class SessionCase(TestCase):
 
 class GameTests(SessionCase):
     def test_scales(self):
-        self.assertAlmostEqual(game.haversine(0, 0, 0, 1), 111.195, places=3)
+        self.assertAlmostEqual(GeoPoint(0, 0).distance_to(GeoPoint(0, 1)), 111194.927, places=3)
         for code, perfect, cutoff in [("sfu", 10, 2000), ("kras", 50, 25000)]:
-            config = game.MODES[code]
-            scores = [config.points(m / 1000) for m in range(30001)]
+            config = MODES[code]
+            scores = [config.score(m) for m in range(30001)]
             self.assertEqual(scores[perfect], 5000)
             self.assertLess(scores[perfect + 1], 5000)
             self.assertEqual(scores[cutoff], 0)
             self.assertEqual(scores, sorted(scores, reverse=True))
-            self.assertEqual(config.bounds, self.app.config["AREAS"][code])
+            self.assertEqual([(p.latitude, p.longitude) for p in config.area.boundary], self.app.config["AREAS"][code])
 
     def test_selection_and_failed_restart(self):
-        for mode in game.MODES:
+        for mode in MODES:
             with self.app.app_context():
                 rows = Location.query.filter_by(mode=mode).order_by(Location.id).all()
                 rows[0].active = False
                 rows[1].photo = rows[2].photo
                 rows[3].latitude = 20
                 db.session.commit()
-            with patch.dict(game.MODES, {mode: replace(game.MODES[mode], rounds=3)}):
+            with patch.dict(MODES, {mode: replace(MODES[mode], rounds=3)}):
                 self.assertIn("Раунд 1 из 3", self.start(mode).text)
                 with self.app.app_context():
                     turns = self.current().rounds
-                    self.assertEqual(len({t.photo_id for t in turns}), 3)
+                    self.assertEqual(len(turns), 1)
                     self.assertTrue(all(t.location.mode == mode and t.location.active for t in turns))
                     path = self.app.config["MEDIA_ROOT"] / turns[-1].photo.path
                     original = path.read_bytes()
@@ -125,7 +126,7 @@ class GameTests(SessionCase):
             self.assertEqual((self.current().total_score, self.current().current), (0, 1))
 
     def test_full_games_and_late_retry(self):
-        for mode in game.MODES:
+        for mode in MODES:
             self.start(mode)
             issued = set()
             for number in range(1, 6):
@@ -144,6 +145,7 @@ class GameTests(SessionCase):
                 self.assertEqual(self.guess(number, lat=0).get_json(), reply)
                 self.assertEqual(self.send(number, next_round=1).status_code,
                                  200 if number < 5 else 400)
+            self.assertEqual(self.send(5, finish_round=1).status_code, 200)
             self.assertEqual(self.guess(1, lat=0).get_json(), first)
             with self.app.app_context():
                 self.assertEqual(self.current().state, "COMPLETED")
@@ -153,7 +155,7 @@ class GameTests(SessionCase):
                 self.assertEqual(self.current().state, "COMPLETED")
 
     def test_concurrent_confirm(self):
-        for mode in game.MODES:
+        for mode in MODES:
             self.start(mode)
             key = self.app.config["SESSION_COOKIE_NAME"]
             cookie = self.client.get_cookie(key).value
@@ -197,38 +199,43 @@ class GameTests(SessionCase):
             self.assertEqual(self.current().total_score, RoundResult.query.one().score)
 
     def test_catalog_changes_during_game(self):
-        for mode in game.MODES:
+        for mode in MODES:
             self.start(mode)
             with self.app.app_context():
                 active = self.current()
-                first, second, third = active.rounds[:3]
+                first, = active.rounds
+                second, third = [item for item in LocationCatalog.available(mode)
+                                 if item.id != first.location_id][:2]
                 original = (first.target_lat, first.photo_id)
-                removed = second.location_id
-                changed = third.location_id
+                removed = second.id
+                changed = third.id
                 fields = dict(mode=mode, latitude="56.008", longitude="92.78")
                 self.assertEqual(publish(first.location, fields, upload(101)), {})
-                self.assertEqual(publish(third.location, fields, upload(102)), {})
-                first.location.active = second.location.active = False
+                self.assertEqual(publish(third, fields, upload(102)), {})
+                first.location.active = second.active = False
                 db.session.commit()
             self.assertIn(f'/photo/{original[1]}', self.client.get(f"/play/{mode}/").text)
             self.assertEqual(self.guess(lat=original[0]).get_json()["score"], 5000)
             self.assertEqual(self.send(1, next_round=1).status_code, 200)
+            for n in range(2, 5):
+                self.assertEqual(self.guess(n).status_code, 200)
+                self.assertEqual(self.send(n, next_round=1).status_code, 200)
             with self.app.app_context():
                 turns = self.current().rounds
                 self.assertEqual(len({t.location_id for t in turns}), 5)
                 self.assertNotIn(removed, {t.location_id for t in turns})
                 self.assertEqual((turns[0].target_lat, turns[0].photo_id), original)
-                self.assertEqual(turns[2].location_id, changed)
-                self.assertEqual(turns[2].target_lat, 56.008)
-                self.assertEqual(turns[2].photo_id, turns[2].location.photo_id)
+                edited, = [turn for turn in turns if turn.location_id == changed]
+                self.assertEqual(edited.target_lat, 56.008)
+                self.assertEqual(edited.photo_id, edited.location.photo_id)
 
     def test_shortage_keeps_confirmed_score(self):
-        for mode in game.MODES:
+        for mode in MODES:
             self.start(mode)
             with self.app.app_context():
                 first = self.current().rounds[0]
                 latitude = first.target_lat
-                for item in game.available(mode):
+                for item in LocationCatalog.available(mode):
                     if item.id != first.location_id:
                         item.active = False
                 db.session.commit()

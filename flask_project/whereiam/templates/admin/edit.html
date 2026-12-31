@@ -10,6 +10,8 @@
   <div class="stack">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     {% if errors.save %}<p role="alert" class="error">{{ errors.save }}</p>{% endif %}
+    <label>Описание (необязательно)<input name="label" maxlength="160" value="{{ values.get('label','') }}"></label>
+    {% if errors.label %}<p role="alert">{{ errors.label }}</p>{% endif %}
     <label>Режим
       <select id="mode" name="mode" required>
         <option value="">Выберите режим</option>
@@ -67,9 +69,9 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     let border, marker;
     function frame() {
-        const [south, north, west, east] = areas[select.value || 'kras'];
+        const boundary = areas[select.value || 'kras'];
         if (border) border.remove();
-        border = L.rectangle([[south, west], [north, east]], {fillOpacity: 0.05, interactive: false}).addTo(map);
+        border = L.polygon(boundary, {fillOpacity: 0.05, interactive: false}).addTo(map);
         map.fitBounds(border.getBounds(), {padding:[16,16]});
     }
     function pick(point) {

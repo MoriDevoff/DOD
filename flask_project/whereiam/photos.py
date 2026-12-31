@@ -1,8 +1,10 @@
+from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from flask import current_app
+from PIL import Image
 
 from .models import PhotoAsset
 from .storage import db
@@ -27,6 +29,7 @@ def store_photo(content, fmt, created):
     if asset is None:
         asset = PhotoAsset(path=path, format=fmt)
         db.session.add(asset)
+    asset.size_bytes = len(content)
     return asset
 
 
@@ -42,3 +45,20 @@ def rollback_files(created):
                 path.unlink(missing_ok=True)
     finally:
         db.session.rollback()
+
+
+@lru_cache(maxsize=256)
+def _decodes(path, modified_ns, size):
+    # Recheck a file whenever it changes. Never cache the decoded image.
+    with Image.open(path, formats=("JPEG", "PNG")) as image:
+        image.load()
+    return True
+
+
+def readable(photo):
+    path = current_app.config["MEDIA_ROOT"] / photo.path
+    try:
+        info = path.stat()
+        return _decodes(path, info.st_mtime_ns, info.st_size)
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return False
