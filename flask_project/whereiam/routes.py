@@ -1,11 +1,14 @@
+import sqlite3
+from contextlib import closing
 from secrets import compare_digest, token_hex
 
 from flask import (
-    Blueprint, abort, current_app, redirect, render_template, request,
+    Blueprint, Response, abort, current_app, redirect, render_template, request,
     send_from_directory, session, url_for,
 )
 from sqlalchemy.exc import SQLAlchemyError
 
+from . import ROOT
 from .modes import MODES, GeoPoint
 from .photos import readable
 from .leaderboard import Leaderboard
@@ -20,6 +23,11 @@ web = Blueprint("web", __name__)
 def home():
     return render_template("home.html", player=current_player(),
                            csrf=session.setdefault("player_csrf", token_hex(24)))
+
+
+@web.get("/favicon.ico")
+def favicon():
+    return send_from_directory(current_app.static_folder, "mainpage/institute-logo.png")
 
 
 @web.get("/authors/")
@@ -64,6 +72,25 @@ def records():
     return render_template("records.html", player=current_player(),
                            sfu_records=Leaderboard.list("sfu"),
                            kras_records=Leaderboard.list("kras"))
+
+
+@web.get("/map/<int:level>/<int:x>/<int:y>")
+def map_block(level, x, y):
+    if level not in (10, 13) or max(x, y) >= 1 << level:
+        abort(404)
+    path = ROOT / "maps" / "krasnoyarsk.sqlite3"
+    try:
+        uri = path.as_uri() + "?mode=ro&immutable=1"
+        with closing(sqlite3.connect(uri, uri=True)) as conn:
+            row = conn.execute("SELECT data FROM tile WHERE z=? AND x=? AND y=?",
+                               (level, x, y)).fetchone()
+    except sqlite3.Error:
+        abort(503)
+    if not row:
+        abort(404)
+    return Response(row[0], mimetype="application/octet-stream", headers={
+        "Content-Encoding": "gzip", "Cache-Control": "private, max-age=3600",
+    })
 
 
 @web.get("/photo/<int:asset_id>")

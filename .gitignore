@@ -9,6 +9,7 @@ venv/
 *.log
 *.sqlite3*
 !flask_project/seed/locations.sqlite3
+!flask_project/maps/krasnoyarsk.sqlite3
 session.key
 build/
 dist/

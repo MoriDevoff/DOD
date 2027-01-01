@@ -18,15 +18,6 @@ from whereiam.storage import db
 def check_game(page, base, mode, player):
     dialogs = []
     errors = []
-    resources = {}
-
-    def measure(request):
-        if request.url.startswith("https://"):
-            host = request.url.split("/")[2]
-            resources[host] = max(resources.get(host, 0), request.timing["responseEnd"])
-
-    page.on("requestfinished", measure)
-
     def accept(dialog):
         dialogs.append(dialog.message)
         dialog.accept()
@@ -55,7 +46,7 @@ def check_game(page, base, mode, player):
     seen = set()
     timings = []
     for number in range(1, 6):
-        page.locator(".leaflet-tile-loaded").first.wait_for()
+        page.locator("canvas.leaflet-tile-loaded[data-block]").first.wait_for()
         fits()
         photo = page.locator(".photo-section img")
         if number == 1 and not player:
@@ -100,7 +91,6 @@ def check_game(page, base, mode, player):
                 assert photo.get_attribute("src") == source
                 assert page.inner_text("#sum") == total
     print("Next button including browser", timings)
-    print("External resources (ms)", resources)
     page.click("#confirm-btn")
     if player:
         assert page.input_value("#player-name") == "Profile"
@@ -138,19 +128,19 @@ def check_game(page, base, mode, player):
 
 
 def check_outage(page, base, data):
-    page.route("https://tile.openstreetmap.org/**", lambda route: route.abort())
+    page.route("**/map/**", lambda route: route.abort())
     page.goto(base + "/play/", wait_until="domcontentloaded")
     page.click('form[action="/play/start/sfu/"] button')
     page.locator("#retry-map").wait_for()
     photo = page.locator(".photo-section img")
     source = photo.get_attribute("src")
-    page.unroute("https://tile.openstreetmap.org/**")
+    page.unroute("**/map/**")
     page.click("#retry-map")
-    page.locator(".leaflet-tile-loaded").first.wait_for()
+    page.locator("canvas.leaflet-tile-loaded[data-block]").first.wait_for()
     assert photo.get_attribute("src") == source
     page.locator("#map").click(position={"x": 120, "y": 138})
     page.reload(wait_until="domcontentloaded")
-    assert page.locator("#confirm-btn").is_enabled()
+    page.locator("#confirm-btn:enabled").wait_for()
     page.click("#confirm-btn")
     page.locator("#round-result:not(.hidden)").wait_for()
     total = page.locator("#sum").inner_text()
@@ -182,7 +172,11 @@ def check_outage(page, base, data):
     page.wait_for_url(base + "/admin/")
     page.unroute("**/leaflet.js")
     page.goto(base + "/admin/new")
-    page.locator(".leaflet-tile-loaded").first.wait_for()
+    page.locator("canvas.leaflet-tile-loaded[data-block]").first.wait_for()
+    page.select_option("#mode", "sfu")
+    # Fitting the entire campus on a phone can start at overview zoom 13.
+    page.locator(".leaflet-control-zoom-in").click()
+    page.locator("canvas[data-block^='13/']").first.wait_for()
     page.locator("#map").click()
     assert page.input_value("#latitude") and page.input_value("#longitude")
     page.locator(".leaflet-marker-icon").wait_for()
@@ -203,15 +197,38 @@ def run(data):
         base = f"http://127.0.0.1:{server.server_port}"
         try:
             with sync_playwright() as pw:
-                browser = pw.chromium.launch(channel="chrome", headless=True)
+                browser = pw.chromium.launch(channel="chrome", headless=True, args=[
+                    "--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+                ])
+                external = []
+                loaded = set()
+
+                def local_only(route):
+                    if route.request.url.startswith(base + "/"):
+                        route.continue_()
+                    else:
+                        external.append(route.request.url)
+                        route.abort()
+
+                def new_page(width, height):
+                    page = browser.new_page(viewport={"width": width, "height": height},
+                                            service_workers="block")
+                    page.context.route("**/*", local_only)
+                    page.on("response", lambda r: loaded.add(r.url) if r.ok else None)
+                    return page
                 print("Chrome", browser.version)
                 for width, height, mode in [(390, 844, "sfu"), (1440, 900, "kras")]:
-                    page = browser.new_page(viewport={"width": width, "height": height})
+                    page = new_page(width, height)
                     check_game(page, base, mode, player=mode == "kras")
                     page.close()
-                page = browser.new_page(viewport={"width": 390, "height": 844})
+                page = new_page(390, 844)
                 check_outage(page, base, data)
                 browser.close()
+                assert not external, external
+                for path in ["/map/10/", "/map/13/", "/leaflet.js", "/leaflet.css",
+                             "/offline-map.js", "cyrillic-wght-normal.woff2"]:
+                    assert any(path in url for url in loaded), path
+                print("Offline OK: only local requests, both map levels, Leaflet and fonts")
         finally:
             server.shutdown()
             thread.join()

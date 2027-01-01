@@ -46,6 +46,7 @@ def create_app(data_dir=None):
     @app.after_request
     def response_headers(response):
         response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-DNS-Prefetch-Control"] = "off"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         if response.mimetype == "text/html":
@@ -55,9 +56,8 @@ def create_app(data_dir=None):
                 "default-src 'self'; base-uri 'none'; form-action 'self'; "
                 "frame-ancestors 'none'; object-src 'none'; "
                 f"script-src {scripts}; "
-                "style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com; "
-                "font-src 'self' https://fonts.gstatic.com; "
-                "img-src 'self' data: https://unpkg.com https://tile.openstreetmap.org"
+                "style-src 'self' 'unsafe-inline'; font-src 'self'; "
+                "connect-src 'self'; img-src 'self' data:"
             )
         if response.mimetype in ("text/html", "application/json"):
             response.headers["Cache-Control"] = "no-store"

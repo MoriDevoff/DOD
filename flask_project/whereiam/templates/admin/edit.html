@@ -1,9 +1,7 @@
 {% extends 'admin/base.html' %}
 {% block title %}{{ 'Изменить локацию' if item else 'Новая локация' }}{% endblock %}
 {% block head %}
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<script nonce="{{ g.script_nonce }}" defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-            integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
+{% include '_map_assets.html' %}
 {% endblock %}
 {% block main %}
 <h1>{{ 'Локация № ' ~ item.id if item else 'Новая локация' }}</h1>
@@ -53,7 +51,7 @@
 <script nonce="{{ g.script_nonce }}">
 document.addEventListener('DOMContentLoaded', () => {
     const hint = document.getElementById('hint');
-    if (!window.L) {
+    if (!window.L || !window.offlineMap) {
         document.getElementById('map').hidden = true;
         return;
     }
@@ -61,10 +59,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const select = document.getElementById('mode');
     const lat = document.getElementById('latitude');
     const lon = document.getElementById('longitude');
-    const map = L.map('map');
-    const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-    }).addTo(map);
+    const {map, tiles} = offlineMap('map');
+    tiles.addTo(map);
     hint.textContent = 'Нажмите на карту или перетащите метку. Контур показывает границы режима.';
     tiles.on('tileerror', () => {
         hint.textContent = 'Не удалось загрузить карту целиком. Введите координаты вручную.';
@@ -74,7 +70,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const boundary = areas[select.value || 'kras'];
         if (border) border.remove();
         border = L.polygon(boundary, {fillOpacity: 0.05, interactive: false}).addTo(map);
-        map.fitBounds(border.getBounds(), {padding:[16,16]});
+        map.fitBounds(border.getBounds(), {padding:[16,16], animate:false});
     }
     function pick(point) {
         lat.value = point.lat.toFixed(7);

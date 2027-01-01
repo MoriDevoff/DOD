@@ -6,10 +6,8 @@
     <meta name="referrer" content="strict-origin-when-cross-origin">
     <title>Режим {{ config_mode.title }}</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='mainpage/style.css') }}">
-    <link href="https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <script nonce="{{ g.script_nonce }}" defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-            integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
+    <link href="{{ url_for('static', filename='vendor/exo2/font.css') }}" rel="stylesheet">
+    {% include '_map_assets.html' %}
     <style>
         .background-slider { position:fixed; transform:none }
         /* Общий контейнер для игры — фиксированная структура */
@@ -294,14 +292,9 @@
         const retry = document.getElementById('retry-map');
         const draftKey = 'guess-' + {{ game_token|tojson }} + '-' + {{ current_round }};
         let map, tiles;
-        if (window.L) {
-            map = L.map('map').setView(
-                [{{ config_mode.latitude }}, {{ config_mode.longitude }}], {{ config_mode.zoom }}
-            );
-            tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                maxZoom: 19,
-                attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-            });
+        if (window.L && window.offlineMap) {
+            ({map, tiles} = offlineMap('map'));
+            map.setView([{{ config_mode.latitude }}, {{ config_mode.longitude }}], {{ config_mode.zoom }});
             tiles.on('tileerror', () => { warning.hidden = false; });
             tiles.addTo(map);
         } else {
