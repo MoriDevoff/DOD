@@ -1,3 +1,4 @@
+import re
 from datetime import timedelta
 from io import BytesIO
 from pathlib import Path
@@ -149,6 +150,30 @@ class CatalogTests(TestCase):
             self.assertEqual(Location.query.count(), 0)
             self.assertEqual(PhotoAsset.query.count(), 0)
 
+    def version(self, url):
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        return re.search(r'name="version" value="([^"]+)"', response.text)[1]
+
+    def test_catalog_repeated_submit_and_stale_tabs(self):
+        self.login()
+        self.assertEqual(self.publish(photo=photo()).status_code, 302)
+        repeat = self.publish(photo=photo())
+        self.assertEqual(repeat.status_code, 400)
+        self.assertIn("уже есть", repeat.text)
+        edit = "/admin/1/edit"
+        remove = "/admin/1/remove"
+        old = self.version(edit)
+        self.assertEqual(self.version(remove), old)
+        self.assertEqual(self.publish(edit, version=old, label="Первое изменение").status_code, 302)
+        self.assertEqual(self.publish(edit, version=old, label="Из старой вкладки").status_code, 409)
+        self.assertEqual(self.post(remove, version=old, confirm="yes").status_code, 409)
+        with self.app.app_context():
+            item = Location.query.one()
+            self.assertTrue(item.active)
+            self.assertEqual(item.label, "Первое изменение")
+            self.assertEqual(PhotoAsset.query.count(), 1)
+
     def test_preserve_issued_round(self):
         self.login()
         for i in range(5):
@@ -159,11 +184,12 @@ class CatalogTests(TestCase):
             turn = session.rounds[0]
             key, old = turn.location_id, turn.photo_id
         url = f"/admin/{key}"
-        self.assertEqual(self.client.get(url + "/edit").status_code, 200)
-        self.assertEqual(self.publish(url + "/edit", latitude="56.001", photo=photo("PNG")).status_code, 302)
-        self.assertEqual(self.client.get(url + "/remove").status_code, 200)
-        self.assertEqual(self.post(url + "/remove").status_code, 400)
-        self.assertEqual(self.post(url + "/remove", confirm="yes").status_code, 302)
+        version = self.version(url + "/edit")
+        self.assertEqual(self.publish(url + "/edit", version=version, latitude="56.001",
+                                      photo=photo("PNG")).status_code, 302)
+        version = self.version(url + "/remove")
+        self.assertEqual(self.post(url + "/remove", version=version).status_code, 400)
+        self.assertEqual(self.post(url + "/remove", version=version, confirm="yes").status_code, 302)
         with self.app.app_context():
             item = db.session.get(Location, key)
             self.assertFalse(item.active)

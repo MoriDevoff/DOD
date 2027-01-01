@@ -48,6 +48,8 @@ def check_game(page, base, mode, player):
         page.wait_for_url(base + "/")
     page.click('a[href="/play/"]')
     fits()
+    if not player:
+        page.route("**/photo/*", lambda route: route.abort(), times=1)
     page.click(f'form[action="/play/start/{mode}/"] button')
     page.wait_for_url(base + f"/play/{mode}/")
     seen = set()
@@ -56,30 +58,61 @@ def check_game(page, base, mode, player):
         page.locator(".leaflet-tile-loaded").first.wait_for()
         fits()
         photo = page.locator(".photo-section img")
-        assert photo.evaluate("el => el.naturalWidth > 0")
+        if number == 1 and not player:
+            page.locator("#retry-photo").wait_for()
+            page.locator("#map").click(position={"x": 85, "y": 123})
+            assert page.locator("#confirm-btn").is_disabled()
+            page.click("#retry-photo")
+        page.wait_for_function("document.querySelector('.photo-section img').naturalWidth > 0")
         src = photo.get_attribute("src")
         assert src not in seen
         seen.add(src)
         page.locator("#map").click(position={"x": 145, "y": 153})
-        page.click("#confirm-btn")
+        if number == 1 and not player:
+            page.locator("#confirm-btn").dblclick(delay=85)
+        else:
+            page.click("#confirm-btn")
         page.locator("#round-result:not(.hidden)").wait_for()
         assert page.locator(".leaflet-overlay-pane path").count() == 3
         if number < 5:
+            def drop_reply(route):
+                # Commit on the temporary server, but lose the response in transit.
+                route.fetch()
+                route.abort()
+
+            total = page.inner_text("#sum")
+            if number == 1 and not player:
+                page.route(base + f"/play/{mode}/", drop_reply, times=1)
+                page.click("#confirm-btn")
+                page.get_by_text("Нет ответа от игры", exact=False).wait_for()
             started = perf_counter()
             with page.expect_navigation(wait_until="domcontentloaded"):
                 page.click("#confirm-btn")
             page.locator(".photo-section img").wait_for()
             timings.append(perf_counter() - started)
+            assert page.inner_text("#sum") == total
+            assert f"Раунд {number + 1} из 5" in page.inner_text(".round-info")
+            if number == 1 and not player:
+                source = photo.get_attribute("src")
+                page.go_back(wait_until="domcontentloaded")
+                page.click(".resume")
+                page.wait_for_url(base + f"/play/{mode}/")
+                assert photo.get_attribute("src") == source
+                assert page.inner_text("#sum") == total
     print("Next button including browser", timings)
     print("External resources (ms)", resources)
     page.click("#confirm-btn")
     if player:
         assert page.input_value("#player-name") == "Profile"
     else:
-        page.fill("#player-name", "Guest")
+        page.fill("#player-name", "   ")
+        page.press("#player-name", "Enter")
+        page.get_by_text("Введите имя от 1", exact=False).wait_for()
+        page.fill("#player-name", "W" * 50)
     page.click("#submit-name")
     page.locator("#confirmation").wait_for()
     assert page.inner_text("#confirmation").endswith("Место: 1")
+    assert page.locator(".modal-content").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
     receipt = page.inner_text("#confirmation").split(". ", 1)[1]
     page.reload(wait_until="domcontentloaded")
     page.click("#confirm-btn")
@@ -88,7 +121,7 @@ def check_game(page, base, mode, player):
     page.click('#receipt a[href="/play/records/"]')
     page.wait_for_url(base + "/play/records/")
     fits()
-    name = "Profile" if player else "Guest"
+    name = "Profile" if player else "W" * 50
     assert page.locator(".cell-name").filter(has_text=name).count() == 1
     assert not dialogs, dialogs
     for path in ["/play/how-to-play/", "/authors/"]:

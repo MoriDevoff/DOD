@@ -107,8 +107,18 @@ def index():
                            order=order, sorts=catalog.SORTS)
 
 
+def location_version(item):
+    fields = (item.id, item.mode, item.latitude, item.longitude, item.label, item.photo_id)
+    return sha256(repr(fields).encode()).hexdigest()
+
+
 def active_location(location_id):
-    return Location.query.filter_by(id=location_id, active=True).first_or_404()
+    item = Location.query.filter_by(id=location_id, active=True).first_or_404()
+    # Called after taking the SQLite writer lock on POST.
+    g.location_version = location_version(item)
+    if request.method == "POST" and request.form.get("version") != g.location_version:
+        abort(409)
+    return item
 
 
 @admin.route("/new", methods=["GET", "POST"])

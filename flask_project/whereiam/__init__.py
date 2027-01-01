@@ -2,8 +2,10 @@ import os
 from pathlib import Path
 from secrets import token_hex
 
-from flask import Flask, g, request
+from flask import Flask, g, render_template, request
 from sqlalchemy import URL
+from sqlalchemy.exc import OperationalError
+from werkzeug.exceptions import HTTPException
 
 from .modes import MODES
 from .storage import db, migrate
@@ -61,9 +63,31 @@ def create_app(data_dir=None):
             response.headers["Cache-Control"] = "no-store"
         return response
 
-    @app.errorhandler(413)
-    def too_large(_error):
-        return "Слишком большой запрос. Уменьшите размер данных или фото (до 5 МиБ).", 413
+    @app.errorhandler(OperationalError)
+    def database_busy(error):
+        db.session.rollback()
+        app.logger.exception("Ошибка доступа к базе данных")
+        message = "База данных временно недоступна. Повторите действие через несколько секунд."
+        return render_template("error.html", message=message), 503
+
+    @app.errorhandler(HTTPException)
+    def request_error(error):
+        messages = {
+            400: "Не удалось прочитать данные. Вернитесь к форме и проверьте поля.",
+            403: "Нет доступа или сеанс закончился. Откройте страницу заново и проверьте вход.",
+            404: "Страница или запись не найдена.",
+            405: "Для этого действия откройте соответствующую страницу игры.",
+            409: "Данные в другой вкладке изменились. Откройте актуальную версию.",
+            413: "Слишком большой запрос. Уменьшите объём данных или фото (до 5 МиБ).",
+        }
+        if error.code not in messages:
+            return error
+        message = messages[error.code]
+        if request.endpoint == "web.submit":
+            return dict(success=False, error=message), error.code
+        response = error.get_response()
+        response.set_data(render_template("error.html", message=message))
+        return response
 
     db.init_app(app)
     migrate.init_app(app, db, directory=str(ROOT / "migrations"))

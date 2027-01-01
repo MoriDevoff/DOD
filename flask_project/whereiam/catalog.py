@@ -136,6 +136,14 @@ def publish(item, fields, upload):
         asset = store_photo(*photo, created) if photo else None
         data = LocationData(config, point, asset, label.strip() or None)
         if item is None:
+            duplicate = Location.query.filter_by(
+                mode=mode, active=True, latitude=point.latitude, longitude=point.longitude,
+                photo=asset, label=data.label,
+            ).first()
+            if duplicate:
+                number = duplicate.id
+                rollback_files(created)
+                return {"save": f"Такая локация уже есть в каталоге под номером {number}."}
             LocationCatalog.add(data)
         else:
             LocationCatalog.edit(item, data)

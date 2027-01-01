@@ -10,6 +10,7 @@ from PIL import Image
 
 from test_game import game_action
 from whereiam import ROOT, create_app
+from whereiam.admin import location_version
 from whereiam.maintenance import update_database
 from whereiam.models import Location, Record
 from whereiam.seed import seed_if_empty
@@ -110,6 +111,7 @@ class LocalAcceptance(TestCase):
             item = Location.query.filter_by(label=fields["label"]).one()
             self.assertEqual(item.photo.size_bytes, limit)
             edit = f"/admin/{item.id}/edit"
+            fields["version"] = location_version(item)
         measure("publish", lambda: client.post(edit, data=fields))
         print("Single user, elapsed", round(perf_counter() - started, 3))
         for name, threshold in limits.items():

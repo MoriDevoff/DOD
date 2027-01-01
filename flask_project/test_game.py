@@ -76,6 +76,62 @@ class SessionCase(TestCase):
 
 
 class GameTests(SessionCase):
+    def test_double_start(self):
+        self.client.get("/play/")
+        with self.client.session_transaction() as browser:
+            fields = dict(game="", csrf=browser["csrf"])
+        cookie_name = self.app.config["SESSION_COOKIE_NAME"]
+        cookie = self.client.get_cookie(cookie_name).value
+        barrier = Barrier(2)
+
+        def start_once(_):
+            client = self.app.test_client()
+            client.set_cookie(cookie_name, cookie)
+            barrier.wait(timeout=10)
+            response = client.post("/play/start/sfu/", data=fields)
+            self.assertEqual(response.status_code, 302)
+            with client.session_transaction() as browser:
+                return browser["sfu"]
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = pool.map(start_once, [1, 2])
+        self.assertEqual(first, second)
+        with self.app.app_context():
+            self.assertEqual(GameSession.query.one().id, first)
+
+    def test_resume_and_retry_next(self):
+        self.start()
+        self.guess()
+        self.assertEqual(self.send(1, finish_round=1).status_code, 400)
+        first = self.send(1, next_round=1).json
+        self.assertEqual(first["current_round"], 2)
+        self.assertEqual(self.send(1, next_round=1).json, first)
+        self.assertIn("Продолжить · 2/5", self.client.get("/play/").text)
+        self.assertIn("Раунд 2 из 5", self.client.get("/play/sfu/").text)
+        with self.app.app_context():
+            self.assertEqual(len(self.current().rounds), 2)
+            self.assertEqual(RoundResult.query.count(), 1)
+
+    def test_recover_after_database_busy(self):
+        self.start()
+        previous = self.key
+        with self.assertLogs("whereiam", level="ERROR"), patch.object(
+            db.session, "commit", side_effect=OperationalError("busy", {}, None)
+        ):
+            response = game_action(self.client, "start", "sfu")
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("временно недоступна", response.text)
+        self.assertEqual(self.guess().status_code, 200)
+        with self.app.app_context():
+            self.assertEqual(GameSession.query.one().id, previous)
+
+    def test_navigation_errors(self):
+        for path, code in (("/unknown/", 404), ("/play/reset/sfu/", 405)):
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, code)
+            self.assertIn("На главную", response.text)
+        self.assertIn("POST", response.headers["Allow"])
+
     def test_actions_require_current_form(self):
         self.start()
         old_id = self.key

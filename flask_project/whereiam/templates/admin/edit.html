@@ -10,6 +10,7 @@
 <form class="panel editor" method="post" enctype="multipart/form-data">
   <div class="stack">
     <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if item %}<input type="hidden" name="version" value="{{ g.location_version }}">{% endif %}
     {% if errors.save %}<p role="alert" class="error">{{ errors.save }}</p>{% endif %}
     <label>Описание (необязательно)<input name="label" maxlength="160" value="{{ values.get('label','') }}"></label>
     {% if errors.label %}<p role="alert">{{ errors.label }}</p>{% endif %}

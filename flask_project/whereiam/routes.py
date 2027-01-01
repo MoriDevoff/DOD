@@ -33,7 +33,14 @@ def play():
 
 
 def mode_page(error=None):
-    return render_template("play.html", error=error,
+    resumable = {}
+    for mode in MODES:
+        active = current_game(mode)
+        if active and active.state != "CANCELLED" and not active.record:
+            resumable[mode] = active
+        # The same signed browser session may send a start form twice.
+        session.setdefault(f"start_{mode}", token_hex(16))
+    return render_template("play.html", error=error, resumable=resumable,
                            csrf=session.setdefault("csrf", token_hex(24)))
 
 
@@ -87,17 +94,23 @@ def reset_game(mode):
 @web.post("/play/start/<mode>/")
 def start_game(mode):
     check_game_form(mode)
+    key = f"start_{mode}"
+    identifier = session.get(key)
+    if not identifier:
+        abort(409)
     db.session.execute(db.text("BEGIN IMMEDIATE"))
-    previous = current_game(mode)
-    try:
-        active = GameSession.start(MODES[mode])
-    except ValueError as error:
-        db.session.rollback()
-        return mode_page(str(error)), 409
-    if previous:
-        previous.cancel()
+    if db.session.get(GameSession, identifier) is None:
+        previous = current_game(mode)
+        try:
+            active = GameSession.start(MODES[mode])
+        except ValueError as error:
+            db.session.rollback()
+            return mode_page(str(error)), 409
+        active.id = identifier
+        if previous:
+            previous.cancel()
     db.session.commit()
-    session[mode] = active.id
+    session[mode] = session.pop(key)
     return redirect(url_for("web.round_page", mode=mode))
 
 
@@ -152,6 +165,9 @@ def submit_round(active):
         return result_data(turn)
     if active.state == "CANCELLED":
         return {}
+    if "next_round" in request.form and number < active.current and turn.confirmed:
+        # The transition committed but the browser may not have received the reply.
+        return {"current_round": active.current}
     if number != active.current:
         raise ValueError("Раунд изменился. Обновите страницу.")
     if "confirm_guess" in request.form:
@@ -165,11 +181,13 @@ def submit_round(active):
         active.confirm_round(GeoPoint(lat, lon))
         return result_data(turn)
     if "finish_round" in request.form:
+        if active.current != active.round_limit:
+            raise ValueError("Сначала пройдите все раунды.")
         active.finish_round()
         return {}
     if "next_round" in request.form:
         active.next_round()
-        return {}
+        return {} if active.state == "CANCELLED" else {"current_round": active.current}
     if "submit_name" in request.form:
         previous = active.record is not None
         name = request.form.get("name", "")

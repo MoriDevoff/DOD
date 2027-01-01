@@ -207,6 +207,12 @@
         #round-result { background:#203659; line-height:1.55; font-size:1.05rem }
         #confirm-btn,.button2 { font:600 1.05rem system-ui; padding:13px 15px; width:100%; max-width:320px }
         .button2 { background:#34425d }
+        .modal-content { overflow-wrap:anywhere }
+        #submit-name { max-width:100%; font-size:clamp(1rem, 4vw, 1.4rem); padding:12px 18px }
+        #action-error,#photo-error { grid-column:1/-1; color:#ffe29e; line-height:1.35 }
+        #action-error:empty { display:none }
+        #photo-error button { font:inherit; padding:6px; cursor:pointer }
+        .photo-section img[hidden] { display:none }
         @media(max-width:760px) {
             body { height:auto; overflow-y:auto; justify-content:start; background:#141c2e }
             body:has(.game-container) .game-container {
@@ -238,6 +244,10 @@
         <div class="photo-section">
             <div class="round-info">{{ config_mode.title }} · Раунд {{ current_round }} из {{ total_rounds }} <br>Счёт <span id="sum">{{ total }}</span></div>
             <img src="{{ photo_url }}" alt="Угадайте место">
+            <div id="photo-error" role="alert" hidden>
+                Фото не загрузилось. <button id="retry-photo">Повторить загрузку</button>
+            </div>
+            <div role="alert" id="action-error"></div>
             <div role="status" id="round-result" class="hidden"></div>
             <button id="confirm-btn">Подтвердить выбор</button>
             <button class="button2" id="exit-btn" form="exit-game">Выйти</button>
@@ -313,19 +323,48 @@
         let marker;
         let locked = Boolean(saved);
 
+        const notice = document.getElementById('action-error');
+        const photo = document.querySelector('.photo-section img');
+        const photoError = document.getElementById('photo-error');
+        function checkPhoto() {
+            const failed = photo.complete && !photo.naturalWidth;
+            photo.hidden = failed;
+            photoError.hidden = !failed;
+            if (!locked) button.disabled = !marker || !photo.complete || failed;
+        }
+        photo.addEventListener('error', checkPhoto);
+        photo.addEventListener('load', checkPhoto);
+        document.getElementById('retry-photo').onclick = () => {
+            photo.src = {{ photo_url|tojson }} + '?retry=' + Date.now();
+            checkPhoto();
+        };
+
         async function send(fields) {
-            const response = await fetch(window.location.href, {
-                method: 'POST',
-                headers: { 'X-CSRFToken': token },
-                body: new URLSearchParams({
-                    game: {{ game_token|tojson }}, round: {{ current_round }}, ...fields
-                })
-            });
-            if (!response.headers.get('content-type')?.includes('application/json')) {
-                throw new Error('Не удалось выполнить действие. Обновите страницу.');
+            notice.textContent = '';
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 15000);
+            let response, data;
+            try {
+                response = await fetch(window.location.href, {
+                    method: 'POST',
+                    signal: controller.signal,
+                    headers: { 'X-CSRFToken': token },
+                    body: new URLSearchParams({
+                        game: {{ game_token|tojson }}, round: {{ current_round }}, ...fields
+                    })
+                });
+                if (response.headers.get('content-type')?.includes('application/json')) {
+                    data = await response.json();
+                }
+            } catch {
+                throw new Error('Нет ответа от игры. Повторите действие или обновите страницу.');
+            } finally {
+                clearTimeout(timer);
             }
-            const data = await response.json();
-            if (response.headers.get('X-Round-Replay')) alert('Результат этого раунда уже засчитан.');
+            if (!data) throw new Error('Не удалось выполнить действие. Обновите страницу.');
+            if (response.headers.get('X-Round-Replay')) {
+                notice.textContent = 'Показан уже засчитанный ответ.';
+            }
             if (data.stopped) {
                 window.location.reload();
                 return;
@@ -362,7 +401,7 @@
                     try {
                         await send({finish_round: 1});
                     } catch (error) {
-                        alert(error.message + ' Обновите страницу для повтора.');
+                        notice.textContent = error.message;
                         button.textContent = 'Повторить';
                         button.onclick = () => window.location.reload();
                     } finally {
@@ -370,10 +409,14 @@
                     }
                 });
             }
-            button.onclick = async () => {
+            button.onclick = async event => {
+                if (event.detail > 1) return;
                 if (data.is_last_round) {
                     modal.style.display = 'flex';
-                    if (!receipt) document.getElementById('player-name').focus();
+                    document.querySelector('.game-container').inert = true;
+                    document.querySelector('.site-footer').inert = true;
+                    if (receipt) modal.querySelector('#receipt a').focus();
+                    else document.getElementById('player-name').focus();
                     return;
                 }
                 button.disabled = true;
@@ -381,31 +424,34 @@
                     if (!await send({next_round: 1})) return;
                     window.location.reload();
                 } catch (error) {
-                    alert(error.message);
+                    notice.textContent = error.message;
                     button.disabled = false;
                 }
             };
         }
 
-        button.disabled = !map;
+        checkPhoto();
         function selectPoint(point) {
             if (locked) return;
             point = point.wrap();
             if (marker) marker.remove();
             marker = L.circleMarker(point, {radius:9, color:'#fff', fillColor:'#2454c9',
                                             fillOpacity:1}).addTo(map);
-            button.disabled = false;
+            checkPhoto();
             try { sessionStorage.setItem(draftKey, JSON.stringify(point)); } catch {}
         }
         if (map && !saved) {
             map.on('click', event => selectPoint(event.latlng));
             try {
                 const draft = JSON.parse(sessionStorage.getItem(draftKey));
-                if (draft) selectPoint(L.latLng(draft));
+                if (draft) {
+                    selectPoint(L.latLng(draft));
+                    map.panInside(marker.getLatLng(), {padding: [16, 16], animate: false});
+                }
             } catch {}
         }
         button.onclick = async () => {
-            if (!marker) return alert('Сначала поставьте точку на карте.');
+            if (!marker || locked) return;
             locked = true;
             button.disabled = true;
             const point = marker.getLatLng();
@@ -413,9 +459,9 @@
                 const reply = await send({confirm_guess: 1, lat: point.lat, lon: point.lng});
                 if (reply) showResult(reply);
             } catch (error) {
-                alert(error.message);
+                notice.textContent = error.message;
                 locked = false;
-                button.disabled = false;
+                checkPhoto();
             }
         };
         if (saved) showResult(saved);
@@ -432,8 +478,15 @@
             document.getElementById('receipt').hidden = false;
         }
         if (receipt) showReceipt(receipt);
+        const discard = document.querySelector('#save-form [form="exit-game"]');
+        const nameInput = document.getElementById('player-name');
+        nameInput.onkeydown = event => {
+            if (event.key === 'Enter' && !event.isComposing && !event.repeat) saveButton.click();
+        };
         async function saveRecord(fields) {
-            saveButton.disabled = true;
+            if (saveButton.disabled) return;
+            document.getElementById('name-error').textContent = '';
+            saveButton.disabled = discard.disabled = nameInput.disabled = true;
             if (anonymous) anonymous.disabled = true;
             try {
                 const data = await send({
@@ -441,13 +494,14 @@
                 });
                 if (!data) return;
                 showReceipt(data);
+                modal.querySelector('#receipt a').focus();
             } catch (error) {
                 document.getElementById('name-error').textContent = error.message;
-                saveButton.disabled = false;
+                saveButton.disabled = discard.disabled = nameInput.disabled = false;
                 if (anonymous) anonymous.disabled = false;
             }
         }
-        saveButton.onclick = () => saveRecord({name: document.getElementById('player-name').value});
+        saveButton.onclick = () => saveRecord({name: nameInput.value});
         if (anonymous) anonymous.onclick = () => saveRecord({anonymous: 1});
         });
     </script>

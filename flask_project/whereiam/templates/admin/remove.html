@@ -3,6 +3,7 @@
 {% block main %}
 <form method="post" class="panel compact stack">
   <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if item %}<input type="hidden" name="version" value="{{ g.location_version }}">{% endif %}
   <h1>Исключить локацию № {{ item.id }}?</h1>
   <img class="preview" src="{{ url_for('web.photo', asset_id=item.photo_id) }}" alt="Локация № {{ item.id }}">
   <p>Локация исчезнет из каталога и новых игр. В уже выданных заданиях сохранится прежняя фотография.</p>

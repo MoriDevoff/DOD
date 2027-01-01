@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Где я? · Действие не выполнено</title>
+  <style>
+    body { margin:0; min-height:100dvh; display:grid; place-items:center;
+           background:#141c2e; color:white; font:1.1rem/1.6 system-ui,sans-serif }
+    main { width:min(30rem,82vw); padding:2rem 0 }
+    h1 { font-size:1.6rem; margin:0 }
+    nav { display:flex; gap:1rem; flex-wrap:wrap }
+    a { color:#bcd3ff; text-underline-offset:4px }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Где я?</h1>
+    <p role="alert">{{ message }}</p>
+    <nav>
+      {% if request.blueprint == 'admin' %}<a href="/admin/">К каталогу</a>{% endif %}
+      <a href="/play/">К выбору режима</a>
+      <a href="/">На главную</a>
+    </nav>
+  </main>
+</body>
+</html>
