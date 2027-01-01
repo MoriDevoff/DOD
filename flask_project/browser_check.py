@@ -34,6 +34,7 @@ def check_game(page, base, mode, player):
     def fits():
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), page.url
 
+    page.on("console", lambda msg: errors.append(msg.text) if "Content Security Policy" in msg.text else None)
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("dialog", accept)
     page.goto(base, wait_until="domcontentloaded")
@@ -47,7 +48,7 @@ def check_game(page, base, mode, player):
         page.wait_for_url(base + "/")
     page.click('a[href="/play/"]')
     fits()
-    page.click(f'a[href="/play/start/{mode}/"]')
+    page.click(f'form[action="/play/start/{mode}/"] button')
     page.wait_for_url(base + f"/play/{mode}/")
     seen = set()
     timings = []
@@ -79,6 +80,11 @@ def check_game(page, base, mode, player):
     page.click("#submit-name")
     page.locator("#confirmation").wait_for()
     assert page.inner_text("#confirmation").endswith("Место: 1")
+    receipt = page.inner_text("#confirmation").split(". ", 1)[1]
+    page.reload(wait_until="domcontentloaded")
+    page.click("#confirm-btn")
+    assert page.inner_text("#confirmation").endswith(receipt)
+    assert not page.locator("#save-form").is_visible()
     page.click('#receipt a[href="/play/records/"]')
     page.wait_for_url(base + "/play/records/")
     fits()
@@ -100,7 +106,8 @@ def check_game(page, base, mode, player):
 
 def check_outage(page, base, data):
     page.route("https://tile.openstreetmap.org/**", lambda route: route.abort())
-    page.goto(base + "/play/start/sfu/", wait_until="domcontentloaded")
+    page.goto(base + "/play/", wait_until="domcontentloaded")
+    page.click('form[action="/play/start/sfu/"] button')
     page.locator("#retry-map").wait_for()
     photo = page.locator(".photo-section img")
     source = photo.get_attribute("src")
@@ -125,6 +132,8 @@ def check_outage(page, base, data):
     assert page.locator(".leaflet-overlay-pane path").count() == 3
     assert photo.get_attribute("src") == source
     assert page.locator("#sum").inner_text() == total
+    page.click("#exit-btn")
+    page.wait_for_url(base + "/")
     page.route("**/leaflet.js", lambda route: route.abort())
     page.goto(base + "/admin/login")
     page.fill("input[name=username]", "fixture")

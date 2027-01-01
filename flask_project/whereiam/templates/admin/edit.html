@@ -2,7 +2,8 @@
 {% block title %}{{ 'Изменить локацию' if item else 'Новая локация' }}{% endblock %}
 {% block head %}
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script nonce="{{ g.script_nonce }}" defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+            integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
 {% endblock %}
 {% block main %}
 <h1>{{ 'Локация № ' ~ item.id if item else 'Новая локация' }}</h1>
@@ -33,7 +34,7 @@
     <label>{{ 'Заменить фото (по желанию)' if item else 'Фото' }}
       <input type="file" name="photo" accept="image/jpeg,image/png" {% if not item %}required{% endif %}>
     </label>
-    <small>JPEG или PNG до {{ '%g'|format(limit) }} МиБ.</small>
+    <small>JPEG или PNG до {{ '%g'|format(limit) }} МиБ, до 24 Мп.</small>
     {% if errors.photo %}<div class="error">{{ errors.photo }}</div>{% endif %}
     {% if errors %}<div role="alert">При повторной отправке выберите файл заново.</div>{% endif %}
     {% for key, label in [('latitude','Широта'), ('longitude','Долгота')] %}
@@ -48,7 +49,7 @@
     <p class="note" id="hint" role="status">Введите координаты вручную, если карта недоступна.</p>
   </div>
 </form>
-<script>
+<script nonce="{{ g.script_nonce }}">
 document.addEventListener('DOMContentLoaded', () => {
     const hint = document.getElementById('hint');
     if (!window.L) {

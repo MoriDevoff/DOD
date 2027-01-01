@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from sqlalchemy.exc import IntegrityError, OperationalError
 
-from test_game import SessionCase
+from test_game import SessionCase, game_action
 from whereiam.leaderboard import Leaderboard
 from whereiam.models import GameSession, Record
 from whereiam.storage import db
@@ -35,7 +35,7 @@ class GuestTests(FinishedGameCase):
                     Leaderboard.save(GameSession(mode="sfu", state=state), "Test")
         self.finish()
         self.assertIn("Выйти без сохранения", self.client.get("/play/sfu/").text)
-        self.client.get("/play/reset/sfu/")
+        game_action(self.client, "reset", "sfu")
         with self.app.app_context():
             self.assertEqual(Record.query.count(), 0)
 

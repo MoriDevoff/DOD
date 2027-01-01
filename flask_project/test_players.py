@@ -6,6 +6,28 @@ from whereiam.models import Account, Record
 
 
 class PlayerTests(FinishedGameCase):
+    def save(self, name):
+        with self.app.app_context():
+            player = Account.query.filter_by(role="player").first()
+            with self.client.session_transaction() as browser:
+                expected = player.id if browser.get("player_token") else ""
+        return self.send(5, submit_name=1, name=name, expected_player=expected)
+
+    def test_change_profile_before_save(self):
+        self.finish()
+        self.assertEqual(self.auth().status_code, 302)
+        guest = self.send(5, submit_name=1, anonymous=1, expected_player="")
+        self.assertEqual(guest.status_code, 400)
+        self.assertIn("Профиль изменился", guest.json["error"])
+        with self.app.app_context():
+            player_id = Account.query.one().id
+        self.auth("logout")
+        stale = self.send(5, submit_name=1, name="Guest", expected_player=player_id)
+        self.assertEqual(stale.status_code, 400)
+        with self.app.app_context():
+            self.assertEqual(Record.query.count(), 0)
+        self.assertEqual(self.save("Guest").status_code, 200)
+
     def auth(self, action="register", **data):
         url = "/player/" + action
         if action != "logout":
@@ -35,6 +57,20 @@ class PlayerTests(FinishedGameCase):
         self.assertEqual(self.auth("login", password="incorrect").status_code, 400)
         self.assertEqual(self.auth("login", username="саша").status_code, 302)
         self.assertIn("Саша", self.client.get("/").text)
+
+    def test_register_from_finished_game(self):
+        self.finish("kras")
+        login = self.client.get("/player/login?mode=kras")
+        self.assertIn('/player/register?mode=kras', login.text)
+        register = self.client.get("/player/register?mode=kras")
+        self.assertIn('/player/login?mode=kras', register.text)
+        with self.client.session_transaction() as browser:
+            csrf = browser["player_csrf"]
+        response = self.client.post("/player/register?mode=kras", data=dict(
+            csrf=csrf, username="Игрок", password="test-pass", repeat="test-pass"))
+        self.assertEqual(response.location, "/play/kras/")
+        self.assertEqual(self.save("").json["name"], "Игрок")
+        self.assertIn('const receipt = {', self.client.get(response.location).text)
 
     def test_profile_and_guest(self):
         self.assertEqual(self.auth().status_code, 302)

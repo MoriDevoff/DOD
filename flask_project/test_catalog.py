@@ -62,6 +62,17 @@ class CatalogTests(TestCase):
             if url != "/admin/":
                 self.assertEqual(self.post(url, confirm="yes").status_code, 403)
 
+    def test_upload_limits(self):
+        self.login()
+        self.app.config["PHOTO_PIXEL_LIMIT"] = 99
+        self.assertIn("разрешение", self.publish(photo=photo("PNG")).text)
+        self.app.config["PHOTO_PIXEL_LIMIT"] = 100
+        self.assertEqual(self.publish(photo=photo("PNG")).status_code, 302)
+        self.app.config["MAX_CONTENT_LENGTH"] = 300
+        self.assertEqual(self.publish(photo=photo()).status_code, 413)
+        with self.app.app_context():
+            self.assertEqual(Location.query.count(), 1)
+
     def test_permissions(self):
         self.client.get("/admin/login")
         self.assert_denied()

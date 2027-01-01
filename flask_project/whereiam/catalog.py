@@ -71,7 +71,7 @@ class LocationCatalog:
         if query:
             rows = rows.join(Location.photo).where(or_(
                 db.func.casefold(Location.label).contains(query.casefold(), autoescape=True),
-            db.cast(Location.id, db.String) == query.lstrip("#"),
+                db.cast(Location.id, db.String) == query.lstrip("#"),
                 db.cast(Location.latitude, db.String).contains(query, autoescape=True),
                 db.cast(Location.longitude, db.String).contains(query, autoescape=True),
                 PhotoAsset.path.contains(query, autoescape=True),
@@ -88,6 +88,9 @@ def validate_photo(upload, errors):
         return
     try:
         with Image.open(BytesIO(content), formats=("JPEG", "PNG")) as image:
+            if image.width * image.height > current_app.config["PHOTO_PIXEL_LIMIT"]:
+                errors["photo"] = "Уменьшите разрешение фотографии до 24 мегапикселей."
+                return
             image.verify()
         with Image.open(BytesIO(content), formats=("JPEG", "PNG")) as image:
             image.load()

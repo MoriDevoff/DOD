@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import unittest
 from io import BytesIO
@@ -7,8 +8,10 @@ from flask_migrate import upgrade
 from PIL import Image
 from sqlalchemy.exc import IntegrityError
 
+from test_game import game_action
 from whereiam import SEED, create_app
 from whereiam.catalog import publish
+from whereiam.maintenance import update_database
 from whereiam.seed import import_data, read_seed, seed_if_empty
 from whereiam.models import GameSession, Location, PhotoAsset, Record
 from whereiam.storage import db
@@ -28,6 +31,19 @@ class MigrationTests(unittest.TestCase):
         upgrade()
         self.media = SEED / "media"
         self.fixture = SEED / "locations.sqlite3"
+
+    def test_empty_database_with_header(self):
+        directory = self.root / "empty"
+        app = create_app(directory)
+        conn = sqlite3.connect(directory / "whereiam.sqlite3")
+        try:
+            conn.execute("VACUUM")
+        finally:
+            conn.close()
+        with app.app_context():
+            self.addCleanup(db.engine.dispose)
+            update_database()
+            self.assertEqual(Location.query.count(), 0)
 
     def test_clean_install_and_retry(self):
         self.assertEqual(seed_if_empty()["location"], 51)
@@ -70,7 +86,7 @@ class MigrationTests(unittest.TestCase):
         for page in ["/", "/authors/", "/play/", "/play/how-to-play/", "/play/records/"]:
             self.assertEqual(self.client.get(page).status_code, 200)
         for mode in ("sfu", "kras"):
-            response = self.client.get(f"/play/start/{mode}/", follow_redirects=True)
+            response = game_action(self.client, "start", mode, follow_redirects=True)
             self.assertEqual(response.status_code, 200)
             with self.client.session_transaction() as browser:
                 game_id = browser[mode]

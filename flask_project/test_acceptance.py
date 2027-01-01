@@ -8,6 +8,7 @@ from unittest import TestCase
 
 from PIL import Image
 
+from test_game import game_action
 from whereiam import ROOT, create_app
 from whereiam.maintenance import update_database
 from whereiam.models import Location, Record
@@ -60,7 +61,7 @@ class LocalAcceptance(TestCase):
             measure("page", lambda: client.get(path))
         for mode in ("sfu", "kras"):
             url = f"/play/{mode}/"
-            measure("start", lambda: client.get(f"/play/start/{mode}/", follow_redirects=True))
+            measure("start", lambda: game_action(client, "start", mode, follow_redirects=True))
             with client.session_transaction() as browser:
                 game = browser[mode]
                 token = browser["csrf"]

@@ -37,8 +37,8 @@
     {% endif %}
     <button>{{ 'Создать профиль' if register else 'Войти' }}</button>
   </form>
-  <p>{% if register %}<a href="{{ url_for('players.login') }}">У меня есть профиль</a>
-     {% else %}<a href="{{ url_for('players.register') }}">Зарегистрироваться</a>{% endif %}</p>
+  <p>{% if register %}<a href="{{ url_for('players.login', mode=request.args.get('mode')) }}">У меня есть профиль</a>
+     {% else %}<a href="{{ url_for('players.register', mode=request.args.get('mode')) }}">Зарегистрироваться</a>{% endif %}</p>
 </main>
 </body>
 </html>

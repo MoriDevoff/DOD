@@ -66,12 +66,6 @@ def require_admin():
     g.admin = account
 
 
-@admin.after_request
-def private_page(response):
-    response.headers["Cache-Control"] = "no-store"
-    return response
-
-
 @admin.context_processor
 def common_fields():
     return dict(csrf=session.setdefault("admin_csrf", token_hex(24)), modes=MODES)

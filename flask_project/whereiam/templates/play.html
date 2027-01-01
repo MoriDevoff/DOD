@@ -30,19 +30,21 @@
         <h1>Выберите режим</h1>
 
         <div class="mode-buttons">
-            <a href="{{ url_for('web.start_game', mode='sfu') }}" class="mode-button play-mode-button">
-                <img class="play-mode-icon" src="{{ url_for('static', filename='mainpage/SFUplay.png') }}" alt="SFU">
-                <span class="play-mode-label">СФУ</span>
-            </a>
-            <a href="{{ url_for('web.start_game', mode='kras') }}" class="mode-button play-mode-button">
-                <img class="play-mode-icon" src="{{ url_for('static', filename='mainpage/KRASplay.png') }}" alt="KRAS">
-                <span class="play-mode-label">Красноярск</span>
-            </a>
+            {% for mode, title, icon in [('sfu', 'СФУ', 'SFU'), ('kras', 'Красноярск', 'KRAS')] %}
+            <form method="post" action="{{ url_for('web.start_game', mode=mode) }}">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="game" value="{{ session.get(mode, '') }}">
+                <button class="mode-button play-mode-button">
+                    <img class="play-mode-icon" src="{{ url_for('static', filename='mainpage/' ~ icon ~ 'play.png') }}" alt="">
+                    <span class="play-mode-label">{{ title }}</span>
+                </button>
+            </form>
+            {% endfor %}
         </div>
     </div>
 
     {% include '_site_footer.html' %}
     <a href="{{ url_for('web.home') }}" class="mode-button howto-back-btn">Назад</a>
-    <script src="{{ url_for('static', filename='mainpage/script.js') }}"></script>
+    <script nonce="{{ g.script_nonce }}" src="{{ url_for('static', filename='mainpage/script.js') }}"></script>
 </body>
 </html>

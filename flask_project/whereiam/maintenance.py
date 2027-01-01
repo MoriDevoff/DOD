@@ -46,7 +46,13 @@ def update_database():
     path = Path(current_app.instance_path) / "whereiam.sqlite3"
     if path.is_file() and path.stat().st_size:
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
-            version = conn.execute("SELECT version_num FROM alembic_version").fetchone()
-        if version != (ScriptDirectory(str(ROOT / "migrations")).get_current_head(),):
+            tables = {row[0] for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            )}
+            if tables and "alembic_version" not in tables:
+                raise click.ClickException("В базе нет истории миграций. Проверьте каталог данных.")
+            version = (conn.execute("SELECT version_num FROM alembic_version").fetchone()
+                       if tables else None)
+        if tables and version != (ScriptDirectory(str(ROOT / "migrations")).get_current_head(),):
             backup()
     upgrade()

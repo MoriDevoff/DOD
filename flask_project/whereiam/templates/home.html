@@ -85,6 +85,6 @@
 
     {% include '_site_footer.html' %}
 
-    <script src="{{ url_for('static', filename='mainpage/script.js') }}"></script>
+    <script nonce="{{ g.script_nonce }}" src="{{ url_for('static', filename='mainpage/script.js') }}"></script>
 </body>
 </html>

@@ -29,7 +29,22 @@ def authors():
 
 @web.get("/play/")
 def play():
-    return render_template("play.html")
+    return mode_page()
+
+
+def mode_page(error=None):
+    return render_template("play.html", error=error,
+                           csrf=session.setdefault("csrf", token_hex(24)))
+
+
+def check_game_form(mode):
+    if mode not in MODES:
+        abort(404)
+    expected = session.get("csrf")
+    if not expected or not compare_digest(request.form.get("csrf", "").encode(), expected.encode()):
+        abort(403)
+    if request.form.get("game") != session.get(mode, ""):
+        abort(409, "Игра изменилась. Обновите страницу.")
 
 
 @web.get("/play/how-to-play/")
@@ -57,8 +72,9 @@ def current_game(mode):
     return db.session.get(GameSession, identifier) if identifier else None
 
 
-@web.get("/play/reset/<mode>/")
+@web.post("/play/reset/<mode>/")
 def reset_game(mode):
+    check_game_form(mode)
     db.session.execute(db.text("BEGIN IMMEDIATE"))
     previous = current_game(mode)
     if previous:
@@ -68,15 +84,16 @@ def reset_game(mode):
     return redirect(url_for("web.home"))
 
 
-@web.get("/play/start/<mode>/")
+@web.post("/play/start/<mode>/")
 def start_game(mode):
+    check_game_form(mode)
     db.session.execute(db.text("BEGIN IMMEDIATE"))
     previous = current_game(mode)
     try:
         active = GameSession.start(MODES[mode])
     except ValueError as error:
         db.session.rollback()
-        return render_template("play.html", error=str(error)), 409
+        return mode_page(str(error)), 409
     if previous:
         previous.cancel()
     db.session.commit()
@@ -115,12 +132,13 @@ def round_page(mode):
             active.cancel()
         db.session.commit()
     if active.state == "CANCELLED":
-        return render_template("play.html", error=stop_message(active)), 409
+        return mode_page(stop_message(active)), 409
     return render_template(
         "round.html", mode=mode, config_mode=MODES[mode], player=current_player(),
         csrf_token=session.setdefault("csrf", token_hex(24)), game_token=active.id,
         current_round=active.current, total_rounds=active.round_limit,
         total=active.total_score, saved=result_data(turn) if turn.result else None,
+        receipt=receipt_data(active.record, True) if active.record else None,
         photo_url=url_for("web.photo", asset_id=turn.photo_id),
     )
 
@@ -157,11 +175,19 @@ def submit_round(active):
         name = request.form.get("name", "")
         if "anonymous" in request.form:
             name = "Гость-" + active.id[:12]
-        record = Leaderboard.save(active, name, current_player())
-        return dict(position=Leaderboard.rank(record), previous=previous, name=record.name,
-                    mode=MODES[record.mode].title, score=record.score,
-                    saved_at=record.saved_at.isoformat() + "Z")
+        player = current_player()
+        # A second tab may have signed in or out since the result was displayed.
+        if request.form.get("expected_player", "") != (str(player.id) if player else ""):
+            raise ValueError("Профиль изменился. Обновите страницу и проверьте имя перед записью.")
+        record = Leaderboard.save(active, name, player)
+        return receipt_data(record, previous)
     abort(400)
+
+
+def receipt_data(record, previous):
+    return dict(position=Leaderboard.rank(record), previous=previous, name=record.name,
+                mode=MODES[record.mode].title, score=record.score,
+                saved_at=record.saved_at.isoformat() + "Z")
 
 
 @web.post("/play/<mode>/")

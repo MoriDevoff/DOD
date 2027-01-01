@@ -26,6 +26,14 @@ def upload(number):
     return FileStorage(stream=data, filename="test.png")
 
 
+def game_action(client, action, mode, follow_redirects=False):
+    if action == "start":
+        client.get("/play/")
+    with client.session_transaction() as browser:
+        fields = dict(csrf=browser["csrf"], game=browser.get(mode, ""))
+    return client.post(f"/play/{action}/{mode}/", data=fields, follow_redirects=follow_redirects)
+
+
 class SessionCase(TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
@@ -45,7 +53,7 @@ class SessionCase(TestCase):
         self.assertEqual(publish(None, fields, upload(i)), {})
 
     def start(self, mode="sfu"):
-        response = self.client.get(f"/play/start/{mode}/", follow_redirects=True)
+        response = game_action(self.client, "start", mode, follow_redirects=True)
         self.assertEqual(response.status_code, 200)
         with self.client.session_transaction() as browser:
             self.token = browser["csrf"]
@@ -68,6 +76,31 @@ class SessionCase(TestCase):
 
 
 class GameTests(SessionCase):
+    def test_actions_require_current_form(self):
+        self.start()
+        old_id = self.key
+        self.start()
+        for action in ("reset", "start"):
+            url = f"/play/{action}/sfu/"
+            self.assertEqual(self.client.get(url).status_code, 405)
+            self.assertEqual(self.client.post(url, data=dict(game=self.key)).status_code, 403)
+            stale = self.client.post(url, data=dict(game=old_id, csrf=self.token))
+            self.assertEqual(stale.status_code, 409)
+        with self.app.app_context():
+            self.assertEqual(GameSession.query.count(), 2)
+            self.assertEqual(self.current().state, "ACTIVE")
+        self.assertEqual(self.guess().status_code, 200)
+
+    def test_local_response_policy(self):
+        page = self.client.get("/play/")
+        self.assertEqual(page.headers["Cache-Control"], "no-store")
+        self.assertEqual(page.headers["X-Content-Type-Options"], "nosniff")
+        policy = page.headers["Content-Security-Policy"]
+        nonce = policy.split("'nonce-")[1].split("'")[0]
+        self.assertIn(f'nonce="{nonce}"', page.text)
+        self.assertNotIn(nonce, self.client.get("/play/").text)
+        self.assertEqual(self.client.get("/", base_url="http://example.invalid").status_code, 400)
+
     def test_scales(self):
         self.assertAlmostEqual(GeoPoint(0, 0).distance_to(GeoPoint(0, 1)), 111194.927, places=3)
         for code, perfect, cutoff in [("sfu", 10, 2000), ("kras", 50, 25000)]:
@@ -96,7 +129,7 @@ class GameTests(SessionCase):
                     path = self.app.config["MEDIA_ROOT"] / turns[-1].photo.path
                     original = path.read_bytes()
                     path.write_bytes(b"corrupt")
-                response = self.client.get(f"/play/start/{mode}/")
+                response = game_action(self.client, "start", mode)
                 self.assertEqual(response.status_code, 409)
                 self.assertIn("2 из 3", response.text)
                 path.write_bytes(original)
@@ -111,7 +144,7 @@ class GameTests(SessionCase):
         self.assertEqual(self.guess().status_code, 200)
         self.start("kras")
         city = self.key
-        self.client.get("/play/reset/sfu/")
+        game_action(self.client, "reset", "sfu")
         with self.app.app_context():
             stopped = db.session.get(GameSession, old)
             self.assertEqual(stopped.state, "CANCELLED")
@@ -150,7 +183,7 @@ class GameTests(SessionCase):
             with self.app.app_context():
                 self.assertEqual(self.current().state, "COMPLETED")
                 self.assertEqual(self.current().total_score, 25000)
-            self.client.get(f"/play/reset/{mode}/")
+            game_action(self.client, "reset", mode)
             with self.app.app_context():
                 self.assertEqual(self.current().state, "COMPLETED")
 

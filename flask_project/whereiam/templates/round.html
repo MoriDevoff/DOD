@@ -8,7 +8,8 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='mainpage/style.css') }}">
     <link href="https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script nonce="{{ g.script_nonce }}" defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+            integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
     <style>
         .background-slider { position:fixed; transform:none }
         /* Общий контейнер для игры — фиксированная структура */
@@ -229,13 +230,17 @@
 <body>
     <div class="background-slider"></div>
 
+    <form method="post" id="exit-game" action="{{ url_for('web.reset_game', mode=mode) }}" hidden>
+        <input type="hidden" name="csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="game" value="{{ game_token }}">
+    </form>
     <div class="game-container">
         <div class="photo-section">
             <div class="round-info">{{ config_mode.title }} · Раунд {{ current_round }} из {{ total_rounds }} <br>Счёт <span id="sum">{{ total }}</span></div>
             <img src="{{ photo_url }}" alt="Угадайте место">
             <div role="status" id="round-result" class="hidden"></div>
             <button id="confirm-btn">Подтвердить выбор</button>
-            <a class="button2" id="exit-btn" href="{{ url_for('web.reset_game', mode=mode) }}">Выйти</a>
+            <button class="button2" id="exit-btn" form="exit-game">Выйти</button>
         </div>
         <div class="map-section">
             <div id="map" aria-label="Карта для выбора места"></div>
@@ -262,7 +267,7 @@
             <p><button id="anonymous">Сохранить анонимно</button> ·
                 <a style="color:white" href="{{ url_for('players.login', mode=mode) }}">Войти</a></p>
             {% endif %}
-            <p><a style="color:white" href="{{ url_for('web.reset_game', mode=mode) }}">Выйти без сохранения</a></p>
+            <p><button form="exit-game">Выйти без сохранения</button></p>
             </div>
             <div id="receipt" hidden>
                 <p id="confirmation" role="status"></p>
@@ -272,7 +277,7 @@
         </div>
     </div>
 
-    <script>
+    <script nonce="{{ g.script_nonce }}">
         document.addEventListener("DOMContentLoaded", () => {
         const token = {{ csrf_token|tojson }};
         const warning = document.getElementById('map-warning');
@@ -304,6 +309,7 @@
         const button = document.getElementById('confirm-btn');
         const modal = document.getElementById('final-modal');
         const saved = {{ saved|tojson }};
+        const receipt = {{ receipt|tojson }};
         let marker;
         let locked = Boolean(saved);
 
@@ -315,6 +321,9 @@
                     game: {{ game_token|tojson }}, round: {{ current_round }}, ...fields
                 })
             });
+            if (!response.headers.get('content-type')?.includes('application/json')) {
+                throw new Error('Не удалось выполнить действие. Обновите страницу.');
+            }
             const data = await response.json();
             if (response.headers.get('X-Round-Replay')) alert('Результат этого раунда уже засчитан.');
             if (data.stopped) {
@@ -345,9 +354,9 @@
             document.getElementById('sum').textContent = data.total_score;
             document.getElementById('total-score').textContent = data.total_score;
             document.getElementById('last-score').textContent = data.score;
-            button.textContent = data.is_last_round ? 'Сохранить результат' : 'Далее';
+            button.textContent = receipt ? 'Показать результат' : data.is_last_round ? 'Сохранить результат' : 'Далее';
             button.disabled = false;
-            if (data.is_last_round) {
+            if (data.is_last_round && !receipt) {
                 button.disabled = true;
                 requestAnimationFrame(async () => {
                     try {
@@ -364,7 +373,7 @@
             button.onclick = async () => {
                 if (data.is_last_round) {
                     modal.style.display = 'flex';
-                    document.getElementById('player-name').focus();
+                    if (!receipt) document.getElementById('player-name').focus();
                     return;
                 }
                 button.disabled = true;
@@ -381,6 +390,7 @@
         button.disabled = !map;
         function selectPoint(point) {
             if (locked) return;
+            point = point.wrap();
             if (marker) marker.remove();
             marker = L.circleMarker(point, {radius:9, color:'#fff', fillColor:'#2454c9',
                                             fillOpacity:1}).addTo(map);
@@ -391,7 +401,7 @@
             map.on('click', event => selectPoint(event.latlng));
             try {
                 const draft = JSON.parse(sessionStorage.getItem(draftKey));
-                if (draft) selectPoint(draft);
+                if (draft) selectPoint(L.latLng(draft));
             } catch {}
         }
         button.onclick = async () => {
@@ -412,19 +422,25 @@
 
         const saveButton = document.getElementById('submit-name');
         const anonymous = document.getElementById('anonymous');
+        function showReceipt(data) {
+            const message = data.previous ? 'Результат уже сохранён.' : 'Рекорд сохранён.';
+            const date = new Date(data.saved_at).toLocaleString('ru-RU', {timeZone:'UTC'});
+            document.getElementById('confirmation').textContent =
+                message + ' ' + data.mode + ' · ' + data.name + ' · ' + data.score +
+                ' очков · ' + date + ' UTC · Место: ' + data.position;
+            document.getElementById('save-form').hidden = true;
+            document.getElementById('receipt').hidden = false;
+        }
+        if (receipt) showReceipt(receipt);
         async function saveRecord(fields) {
             saveButton.disabled = true;
             if (anonymous) anonymous.disabled = true;
             try {
-                const data = await send({submit_name: 1, ...fields});
+                const data = await send({
+                    submit_name: 1, expected_player: "{{ player.id if player else '' }}", ...fields
+                });
                 if (!data) return;
-                const message = data.previous ? 'Результат уже сохранён.' : 'Рекорд сохранён.';
-                const date = new Date(data.saved_at).toLocaleString('ru-RU', {timeZone:'UTC'});
-                document.getElementById('confirmation').textContent =
-                    message + ' ' + data.mode + ' · ' + data.name + ' · ' + data.score +
-                    ' очков · ' + date + ' UTC · Место: ' + data.position;
-                document.getElementById('save-form').hidden = true;
-                document.getElementById('receipt').hidden = false;
+                showReceipt(data);
             } catch (error) {
                 document.getElementById('name-error').textContent = error.message;
                 saveButton.disabled = false;
@@ -436,6 +452,6 @@
         });
     </script>
     {% include '_site_footer.html' %}
-    <script src="{{ url_for('static', filename='mainpage/script.js') }}"></script>
+    <script nonce="{{ g.script_nonce }}" src="{{ url_for('static', filename='mainpage/script.js') }}"></script>
 </body>
 </html>
